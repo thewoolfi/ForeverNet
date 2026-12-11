@@ -50,7 +50,31 @@ end
 function C.MaterialCacheKey()
     local profiles=F.db and F.db.profiles
     if not profiles then return 'none' end
-    return (F.recipeRevision or 0)..'/'..tostring(#F.Keys(profiles))
+    -- Counted without F.Keys: this runs for every slot of every bag refresh, and a
+    -- sorted key list per call was the main cost of a badge sweep.
+    local count=0; for _ in pairs(profiles) do count=count+1 end
+    return (F.recipeRevision or 0)..'/'..count
+end
+-- Every reagent consumed by a known recipe, built in one pass per cache key instead of
+-- walking all profiles and recipes for each item that is not cached yet.
+function C.ReagentIndex()
+    local key=C.MaterialCacheKey()
+    if C.reagentIndex and C.reagentIndexKey==key then return C.reagentIndex end
+    local index={}
+    local profiles=F.db and F.db.profiles
+    if profiles then
+        for _,profile in pairs(profiles) do
+            if type(profile)=='table' and type(profile.recipes)=='table' then
+                for _,recipe in pairs(profile.recipes) do
+                    if type(recipe)=='table' and type(recipe.reagents)=='table' then
+                        for item in pairs(recipe.reagents) do index[item]=true end
+                    end
+                end
+            end
+        end
+    end
+    C.reagentIndex,C.reagentIndexKey=index,key
+    return index
 end
 -- Crafting materials come from the client's own item data, not from what the player
 -- has scanned. A brand-new install with no professions scanned must still mark every
@@ -177,22 +201,10 @@ function C.IsCraftMaterial(id)
     --    scanned nothing at all and whose client hasn't loaded item info yet.
     if not found and C.KNOWN_MATERIALS[numeric] then found=true end
     -- 3. a known recipe consumes it: covers non-trade goods that are reagents for specific crafts.
-    if not found then
-        local profiles=F.db and F.db.profiles
-        if profiles then
-            for _,owner in ipairs(F.Keys(profiles)) do
-                local recipes=profiles[owner].recipes
-                if recipes then
-                    for _,recipeID in ipairs(F.Keys(recipes)) do
-                        local recipe=recipes[recipeID]
-                        if recipe.reagents and recipe.reagents[id] then found=true; break end
-                    end
-                end
-                if found then break end
-            end
-        end
-    end
-    C.materialCache[id]=found
+    if not found and C.ReagentIndex()[id] then found=true end
+    -- A negative answer is only final once the client knows the item's class; until
+    -- then it is recomputed, so item data arriving later needs no cache flush.
+    if found or C.ItemClasses(id)~=nil then C.materialCache[id]=found end
     return found
 end
 function C.Recipes(profiles, query, choices, options)

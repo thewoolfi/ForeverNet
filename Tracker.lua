@@ -107,7 +107,7 @@ function T.Render()
             row.title=label(row,302,12,true); row.text=label(row,302,12)
             row.icon=row:CreateTexture(nil,'ARTWORK'); row.icon:SetSize(22,22); row.icon:SetPoint('TOPLEFT',0,-4)
             row.search=button(row,100,function()
-                local ok,why=F.Auction.Search(row.item); if not ok then F.Print(why) end
+                local _,why=F.Auction.Search(row.item); if why then F.Print(why) end
             end)
             row.search:SetScript('OnEnter',function(b) F.Theme.ShowTooltip(b,F.L('TRACK_SEARCH_HINT')) end)
             row.search:SetScript('OnLeave',F.Theme.HideTooltip)

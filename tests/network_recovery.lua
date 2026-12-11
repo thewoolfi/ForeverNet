@@ -12,7 +12,8 @@ assert(N.Publish('GUILD')); local fragments=#N.queue; assert(fragments>3)
 local notices=#chatMessages
 for i=1,fragments*2 do clock=clock+1; N.elapsed=0; N.Tick(.25) end
 assert(#N.queue==0, 'Intermittent lockdown restarts the profile instead of completing it')
-assert(#accepted==fragments and #chatMessages==notices+1)
+-- Lockdown is normal client behaviour: shown in the window, never announced in chat.
+assert(#accepted==fragments and #chatMessages==notices)
 local chunks,token={},nil
 for _,text in ipairs(accepted) do
     local current,index,total,chunk=text:match('^1|([^|]+)|(%d+)|(%d+)|(.*)$')

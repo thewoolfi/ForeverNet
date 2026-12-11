@@ -4,13 +4,15 @@
 
 ## English
 
-**1.3.0 Release** · Forever 1.60.1 (70124), Interface 16001
+**1.3.1 Release** · Forever 1.60.1 (70124), Interface 16001
 
-[Download](https://github.com/thewoolfi/ForeverNet/releases/tag/v1.3.0) · [Support Andrew Woolfi](https://boosty.to/andrewwoolfi)
+[Download](https://github.com/thewoolfi/ForeverNet/releases/tag/v1.3.1) · [Support Andrew Woolfi](https://boosty.to/andrewwoolfi)
 
 ForeverNet connects your profession recipes with crafters in your guild or home group. Build a plan for one item or a shared queue, account for carried materials and your saved personal bank, and request help for missing components.
 
 ### Features
+
+[Changes in 1.3.1](docs/RELEASE-1.3.1.md): fixed the blocked item use after the bank (the auction tab no longer changes the game window), quiet waiting during addon-message restrictions, much less network traffic, reworked crafting hammers and a safer discard button.
 
 [Changes in 1.3.0](docs/RELEASE-1.3.0.md): loot discard advisor for full bags with smart screen positioning, Blizzard options category, Neon UI theme and procedural controls.
 
@@ -27,10 +29,10 @@ ForeverNet connects your profession recipes with crafters in your guild or home 
 - Per-character queue of up to 50 goals, editing/reordering and a movable material tracker. Save up to 10 goal sets, preview before loading, and undo the last successful load or cleanup.
 - Maintained stock targets recalculate after use. Goals, sets and source choices persist; finished stock may remain in the saved bank.
 - Native profession panel with finished-item quantity, Add to queue, Materials and Find a crafter. Crafter search also supports unlearned recipes with a supported item output; it does not send messages or add them to your own profile.
-- ForeverNet auction-house tab for targeted material scans, observed unit/shortage prices, market volume and daily price history with 30/90-day views. Auction buttons open native name search; buying remains manual.
+- ForeverNet button at the auction house (after the native tabs) opens a panel for targeted material scans, observed unit/shortage prices, market volume and daily price history with 30/90-day views. Auction lookups put the item name into the native search box (press Enter); buying remains manual. The native auction window itself is never modified or switched by the addon.
 - Source comparisons recalculate additional purchases for the entire plan, including shared stock and batch surplus. Automatic source selection uses eligible known purchase costs while preserving explicit choices; unknown/stale prices, volume gaps and unknown crafting fees do not drive it. This is a bounded comparison, not a global economic optimizer.
 - Private snapshots of purchased personal-bank tabs. Carried/bank quantities remain visible; unavailable tabs retain their last snapshot. Account/guild banks are excluded.
-- Guild/home-group requests and offers, manual Sync and optional automatic refresh every 1/2/5 minutes. Queued profiles are coalesced; short interruptions preserve progress and send-rate limits retain queued messages with automatic retry.
+- Guild/home-group requests and offers, manual Sync and optional automatic refresh (checked every 1/2/5 minutes: your profile is sent when it changed, plus a 10-minute keepalive; no periodic HELLO). Queued profiles are coalesced; short interruptions preserve progress, send-rate limits retain queued messages with automatic retry, and client addon-message restrictions (encounters, keystones, rated PvP) are waited out quietly.
 - Switch Modern / Classic in Settings. Modern uses flat dark surfaces, bundled Sans typography and compact icon navigation; Classic restores native portrait borders, red buttons, side-tab art and game fonts. The saved choice applies immediately. Translated buttons wrap with measured height and surrounding spacing. The queue shows goals once on the left and shared material cards or crafting order on the right; selected-goal quantity autosaves. Sets/cleanup/undo live in one scrolling menu, and material cards open source comparisons. Native scrollbars remain. All 12 WoW locale codes, a language selector and bundled CJK fonts for Korean and Chinese even on a different client locale.
 
 Recipe chat-link buttons have been extracted from ForeverNet. They belong to the separately prepared **ForeverLink**, which is not included in this repository or release. Blizzard's existing profession-share control remains available.
@@ -75,13 +77,15 @@ Code: [MIT](LICENSE), Copyright 2026 Andrew Woolfi. Bundled Noto Sans CJK deriva
 
 ## Русский
 
-**1.3.0 Release** · Forever 1.60.1 (70124), Interface 16001
+**1.3.1 Release** · Forever 1.60.1 (70124), Interface 16001
 
-[Скачать](https://github.com/thewoolfi/ForeverNet/releases/tag/v1.3.0) · [Поддержать Andrew Woolfi](https://boosty.to/andrewwoolfi)
+[Скачать](https://github.com/thewoolfi/ForeverNet/releases/tag/v1.3.1) · [Поддержать Andrew Woolfi](https://boosty.to/andrewwoolfi)
 
 ForeverNet объединяет ваши рецепты с возможностями мастеров гильдии или обычной группы. Рассчитывайте одну вещь или общую очередь, учитывайте сумки и сохранённый личный банк, запрашивайте помощь с недостающими компонентами.
 
 ### Возможности
+
+[Изменения в 1.3.1](docs/RELEASE-1.3.1.md): исправлена блокировка предметов после банка (вкладка аукциона больше не меняет окно игры), тихое ожидание при ограничении сообщений аддонов, намного меньше трафика, переделанные молоточки и безопасная кнопка «Выбросить».
 
 [Изменения в 1.3.0](docs/RELEASE-1.3.0.md): помощник освобождения места в сумках при луте с умным позиционированием, категория в меню модификаций Blizzard, стиль Неон и векторные иконки.
 
@@ -98,10 +102,10 @@ ForeverNet объединяет ваши рецепты с возможност�
 - Личная очередь до 50 целей: количество, порядок, удаление и подвижный трекер материалов. До 10 наборов с просмотром перед загрузкой и отменой последней успешной загрузки/очистки.
 - Постоянные цели запаса пересчитываются после расходования. Цели, наборы и источники сохраняются; готовый запас может оставаться в сохранённом банке.
 - Панель в штатном окне профессии: количество готовых вещей, добавление в очередь, материалы и поиск мастера. Поиск поддерживает неизученные рецепты с распознаваемым результатом, не отправляет сообщения и не добавляет их в личный профиль.
-- Вкладка ForeverNet на аукционе: сканирование материалов, наблюдавшиеся цены за штуку/дефицит, объём лотов и история дневных цен на 30/90 дней. Кнопки аукциона запускают штатный поиск по названию; покупка ручная.
+- Кнопка ForeverNet на аукционе (после игровых вкладок) открывает панель: сканирование материалов, наблюдавшиеся цены за штуку/дефицит, объём лотов и история дневных цен на 30/90 дней. Поиск на аукционе вставляет название в игровое поле поиска (нажмите Enter); покупка ручная. Само окно аукциона аддон не изменяет и не переключает.
 - Сравнение источников пересчитывает дополнительные покупки всего плана с общими запасами и остатками партий. Автовыбор использует пригодные известные цены и сохраняет ручные решения. Неизвестные/устаревшие цены, нехватка лотов и неизвестная плата мастеру не определяют автоподбор; сравнение ограничено и не гарантирует глобальный экономический оптимум.
 - Частные снимки купленных вкладок личного банка. Видны сумки/банк; недоступная вкладка сохраняет предыдущий снимок. Банк аккаунта и гильдии не учитывается.
-- Запросы и отклики в гильдии/обычной группе, ручное обновление и автоинтервалы 1/2/5 минут. Одинаковые ожидающие профили объединяются, короткая пауза сохраняет прогресс, лимит частоты не удаляет очередь.
+- Запросы и отклики в гильдии/обычной группе, ручное обновление и автообновление (проверка раз в 1/2/5 минут: профиль отправляется при изменении и раз в 10 минут для свежести, без периодического HELLO). Одинаковые ожидающие профили объединяются, короткая пауза сохраняет прогресс, лимит частоты не удаляет очередь, а ограничения клиента на сообщения аддонов (боссы, ключи, рейтинговое PvP) аддон тихо пережидает.
 - Переключение «Современный / Классический» в настройках с сохранением и применением сразу. Классический стиль возвращает штатные рамки, красные кнопки, оформление боковых вкладок и игровые шрифты; современные компактные разделы сохраняются. Переведённые кнопки измеряются и переносят текст с адаптацией соседних отступов. Плоский тёмный интерфейс: Sans-шрифт, светлые заголовки, спокойные акценты и компактная навигация. В очереди цели показаны один раз слева; справа общие материалы или порядок изготовления. Количество выбранной цели сохраняется сразу. Наборы/очистка/отмена доступны из одного меню, сравнение источников открывается нажатием на материал. Штатные полосы прокрутки сохранены. Все 12 кодов локалей WoW, выбор языка и встроенные CJK-шрифты для корейского/китайского на клиенте другой локали.
 
 Кнопки ссылок рецептов вынесены из ForeverNet в отдельно подготовленный **ForeverLink**. Он не входит в этот репозиторий или выпуск. Штатная кнопка ссылки на профессию остаётся доступной.

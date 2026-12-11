@@ -1,10 +1,27 @@
 local _, F = ...
-F.Net = {prefix='ForeverNet1', queue={}, buffers={}, rates={}, serial=0, elapsed=0, hello={}, followupProfiles={}, stats={sent=0,received=0}}
+F.Net = {prefix='ForeverNet1', queue={}, buffers={}, rates={}, serial=0, elapsed=0, hello={}, followupProfiles={}, stats={sent=0,received=0},
+    published={}, helloReplies={}}
 local N=F.Net
+-- Traffic budget. A periodic refresh republishes only our own profile, never a HELLO:
+-- every HELLO makes each peer on the channel broadcast its whole profile back, so a
+-- timed HELLO grows with the square of the guild's ForeverNet users.
+N.KEEPALIVE=600      -- Unchanged profile republished this often; below PEER_TTL (1800).
+N.HELLO_COOLDOWN=30  -- At most one snapshot reply per channel in this window.
 function N.AutoEnabled() return F.db.settings.autoSync~=false end
 function N.Interval()
     local seconds=F.db.settings.syncInterval
     return (seconds==60 or seconds==120 or seconds==300) and seconds or 120
+end
+-- The client can switch addon communication off for a while (boss encounters,
+-- keystones, rated PvP, restricted maps). That is expected behaviour, not an error:
+-- the queue simply waits, no send is attempted and nothing is printed to chat.
+function N.Restricted()
+    local actions,types=C_RestrictedActions,Enum and Enum.AddOnRestrictionType
+    if actions and actions.IsAddOnRestrictionActive and types and types.Chat~=nil then
+        local ok,active=pcall(actions.IsAddOnRestrictionActive,types.Chat)
+        if ok and active==true then return true end
+    end
+    return false
 end
 function N.ProfileChanged()
     if F.db.settings.sharing and N.AutoEnabled() then N.pendingPublish=.5 end
@@ -35,6 +52,7 @@ function N.Diagnostics()
     lines[#lines+1]='Paused = '..tostring(N.paused==true)..' / Retry wait = '..math.ceil(math.max(0,(N.sendInterval or .25)-N.elapsed))..'s'
     lines[#lines+1]='Throttled = '..tostring(N.throttled==true)..' / Send interval = '..(N.sendInterval or .25)..'s / Throttle results = '..(N.stats.throttles or 0)
     lines[#lines+1]='Lockdown results = '..(N.stats.lockdowns or 0)..' / Transfer restarts = '..(N.stats.restarts or 0)
+    lines[#lines+1]='Addon comms restricted by the client = '..tostring(N.Restricted())
     lines[#lines+1]='Last accepted message = '..(N.lastSuccessAt and math.max(0,F.Now()-N.lastSuccessAt)..'s ago' or 'none')
     for _,key in ipairs({'AreOutgoingAddonChatMessagesRestricted','InChatMessagingLockdown'}) do
         local fn=C_ChatInfo and C_ChatInfo[key]
@@ -47,17 +65,15 @@ function N.Diagnostics()
     lines[#lines+1]='Queued fragments = '..#N.queue
     for _,line in ipairs(lines) do F.Print(line) end
 end
+-- A lockdown result (11) means the same thing as an active restriction. The status is
+-- shown in the window and in /fn netstatus; the chat stays quiet, because players
+-- read a chat line about blocked messages as the game blocking the addon.
 local function pause()
     local now=F.Now()
     N.throttled=nil; N.throttleDelay=nil
     N.stats.lockdowns=(N.stats.lockdowns or 0)+1; N.lastLockdownAt=now
     if not N.paused then N.paused=true; N.lastError=F.L('NET_LOCKDOWN'); F.UI.DataChanged() end
-    if not N.lockdownEpisode then
-        N.lockdownEpisode=true
-        if not N.lastLockdownNotice or now-N.lastLockdownNotice>=120 then
-            N.lastLockdownNotice=now; F.Print(F.L('NET_LOCKDOWN'))
-        end
-    end
+    N.lockdownEpisode=true
     N.lockdownDelay=math.min(30,(N.lockdownDelay or 1)*2)
     N.elapsed=(N.sendInterval or .25)-N.lockdownDelay
 end
@@ -120,8 +136,21 @@ function N.Publish(channel)
     end
     local profile=F.Copy(F.localProfile); profile.addonVersion=F.version; profile.characterName=F.me
     local ok,why=N.Send('PROFILE',profile,channel)
-    if ok then N.pendingPublish=nil; if channel then N.followupProfiles[channel]=nil end end
+    if ok then
+        N.pendingPublish=nil
+        if channel then N.followupProfiles[channel]=nil; N.published[channel]={rev=F.localProfile.rev,at=F.Now()} end
+    end
     return ok,why
+end
+-- Periodic refresh: our own profile only, and only when it changed or when peers
+-- would otherwise start to treat it as stale. No HELLO, so no reply storm.
+function N.Refresh(channel)
+    N.autoElapsed=0
+    channel=channel or N.Channel()
+    if not channel then return false,F.L('Для обмена нужна гильдия или обычная группа.') end
+    local last=N.published[channel]
+    if last and last.rev==F.localProfile.rev and F.Now()-last.at<N.KEEPALIVE then return true end
+    return N.Publish(channel)
 end
 function N.Snapshot(channel)
     -- A late arrival needs requests as well as profession capabilities.
@@ -134,14 +163,42 @@ function N.Snapshot(channel)
     end
     return N.Publish(channel)
 end
+-- A full sync asks every peer on the channel for its data. It runs when we arrive in
+-- a channel (login, group or guild change) and on an explicit player request.
 function N.Sync(channel)
     N.autoElapsed=0
     channel=channel or N.Channel()
     local ok,why=N.Send('HELLO',{version=F.version},channel); if not ok then return false,why end
+    if channel then N.lastHello=N.lastHello or {}; N.lastHello[channel]=F.Now() end
     return N.Snapshot(channel)
 end
 function N.ScheduleSync()
     if F.db.settings.sharing and N.AutoEnabled() then N.pendingSync=.5 end
+end
+-- Returning to a channel we greeted recently needs no new HELLO: peer profiles are
+-- cached for PEER_TTL and peers keep them alive on their own.
+N.REHELLO=900
+function N.ArrivalSync(channel)
+    local last=N.lastHello and N.lastHello[channel]
+    if last and F.Now()-last<N.REHELLO then return N.Refresh(channel) end
+    return N.Sync(channel)
+end
+-- Every HELLO is answered by one broadcast to the whole channel, so several
+-- arrivals in a short window share a single reply.
+function N.ReplyHello(channel)
+    local state=N.helloReplies[channel] or {}
+    N.helloReplies[channel]=state
+    if state.scheduled then return end
+    local now=F.Now()
+    local wait=math.random()*3
+    if state.at and now-state.at<N.HELLO_COOLDOWN then wait=N.HELLO_COOLDOWN-(now-state.at)+wait end
+    state.scheduled=true
+    C_Timer.After(wait,function()
+        state.scheduled=nil; state.at=F.Now()
+        if F.db.settings.sharing and N.ChannelAvailable(channel) then
+            local ok,why=N.Snapshot(channel); if not ok then N.Error(why) end
+        end
+    end)
 end
 function N.Start()
     local register=C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix or RegisterAddonMessagePrefix
@@ -165,21 +222,27 @@ function N.Tick(elapsed)
     end
     if not F.db.settings.sharing then
         N.queue,N.buffers,N.followupProfiles,N.pendingSync,N.pendingPublish,N.autoElapsed={},{},{},nil,nil,0
+        N.pendingRefresh=nil; N.published={}; N.lastHello=nil
         N.paused=nil; N.lockdownEpisode=nil; N.lockdownDelay=nil; N.lastError=nil; N.elapsed=0
         N.throttled=nil; N.throttleDelay=nil; N.sendInterval=nil; N.pacedSuccesses=nil; N.pacingStableSince=nil; return
     end
-    if not automatic then N.pendingSync,N.pendingPublish,N.autoElapsed=nil,nil,0
+    if not automatic then N.pendingSync,N.pendingPublish,N.pendingRefresh,N.autoElapsed=nil,nil,nil,0
     elseif channel and N.available then
         N.autoElapsed=(N.autoElapsed or 0)+elapsed
-        if N.autoElapsed>=N.Interval() and not N.pendingSync then N.pendingSync=0 end
+        if N.autoElapsed>=N.Interval() and not N.pendingSync then N.pendingRefresh=true end
     end
     if N.pendingSync then
         N.pendingSync=N.pendingSync-elapsed
         if N.pendingSync<=0 and #N.queue==0 then
-            N.pendingSync=nil
+            N.pendingSync=nil; N.pendingRefresh=nil
             if channel and N.available then
-                local ok,why=N.Sync(channel); if not ok then N.Error(why) end
+                local ok,why=N.ArrivalSync(channel); if not ok then N.Error(why) end
             end
+        end
+    elseif N.pendingRefresh and #N.queue==0 then
+        N.pendingRefresh=nil
+        if channel and N.available then
+            local ok,why=N.Refresh(channel); if not ok then N.Error(why) end
         end
     end
     if N.pendingPublish then
@@ -215,14 +278,22 @@ function N.Tick(elapsed)
     local msg=N.queue[1]
     if not msg then return end
     if not N.ChannelAvailable(msg.channel) then
-        -- Stale channels after a party/guild change must not silently eat messages.
+        -- Leaving a group strands messages for it. The new channel gets its own sync,
+        -- so this is shown in the window only, not announced in chat.
         local remaining={}; for _,queued in ipairs(N.queue) do if queued.channel~=msg.channel then remaining[#remaining+1]=queued end end
-        N.queue=remaining; N.Error(F.L('NET_CHANNEL_LOST')); return
+        N.queue=remaining; N.lastError=F.L('NET_CHANNEL_LOST'); F.UI.DataChanged(); return
     end
     local send=C_ChatInfo and C_ChatInfo.SendAddonMessage or SendAddonMessage
     if not send or not N.available then return end
-    -- Outgoing CHAT restrictions are not an authoritative gate for addon
-    -- comms. Use the SendAddonMessage result, as ChatThrottleLib does.
+    if N.Restricted() then
+        -- No attempt while the client forbids addon messages; resume when it ends.
+        N.stats.restrictedWaits=(N.stats.restrictedWaits or 0)+1
+        if not N.paused then N.paused=true; N.lastError=F.L('NET_LOCKDOWN'); F.UI.DataChanged() end
+        return
+    end
+    -- The chat flags (AreOutgoingAddonChatMessagesRestricted, InChatMessagingLockdown)
+    -- are not a gate for addon comms; the SendAddonMessage result decides, as in
+    -- ChatThrottleLib. Only the documented Chat restriction above holds the queue.
     msg=refreshTransfer(msg,now)
     local ok,result=pcall(send,N.prefix,msg.text,msg.channel)
     N.lastSendResult=ok and result or 'API exception'
@@ -308,11 +379,7 @@ function N.Receive(prefix, text, channel, sender)
         if type(message.data)=='table' then F.Updates.Observe(message.data.version,sender) end
         if not N.hello[sender] or now - N.hello[sender] >= 30 then
             N.hello[sender] = now
-            C_Timer.After(math.random() * 3, function()
-                if F.db.settings.sharing and N.ChannelAvailable(channel) then
-                    local ok,why=N.Snapshot(channel); if not ok then N.Error(why) end
-                end
-            end)
+            N.ReplyHello(channel)
         end
     elseif message.kind == 'REQUEST' or message.kind == 'OFFER' then
         F.Requests.Receive(message.kind, message.data, sender, channel)

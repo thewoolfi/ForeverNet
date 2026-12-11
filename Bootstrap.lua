@@ -98,7 +98,7 @@ function F.Command(input)
         if cmd == 'help' or cmd == 'commands' then F.UI.Commands()
         elseif cmd == 'updates' then F.Updates.Open()
         elseif cmd == 'netstatus' then F.Net.Diagnostics()
-        elseif cmd == 'badgetest' then F.UI.BagDiagnose()
+        elseif cmd == 'badgetest' then F.UI.BadgeReport()
         elseif cmd == 'taint' then F.TaintDiagnostics(a)
         elseif cmd == 'track' then F.Tracker.Toggle()
         elseif cmd == 'show' then F.UI.Status()
@@ -184,7 +184,9 @@ frame:SetScript('OnEvent', function(self, event, ...)
         if not F.Init() then return end
         F.Net.Start(); F.Updates.Start(); F.Minimap.Init(); F.ProfessionActions.Start(); F.ProfessionLinks.Start(); F.Auction.Start(); F.Tracker.Start(); if F.LootAdvisor then F.LootAdvisor.Start() end; if F.Settings and F.Settings.RegisterBlizzardOptions then pcall(F.Settings.RegisterBlizzardOptions) end; self:RegisterEvent('CHAT_MSG_ADDON')
         if F.UI and F.UI.HookBagContainers then pcall(F.UI.HookBagContainers) end
-        for _,event in ipairs({'BANKFRAME_OPENED','BANKFRAME_CLOSED','PLAYERBANKSLOTS_CHANGED','BANK_TABS_CHANGED','BAG_CONTAINER_UPDATE','BAG_OPEN','BAG_CLOSED','BAG_UPDATE','LOOT_OPENED','LOOT_CLOSED','UI_ERROR_MESSAGE'}) do self:RegisterEvent(event) end
+        -- No per-bag BAG_UPDATE: it fires for every slot change, and badges follow the
+        -- client's own container redraws instead.
+        for _,event in ipairs({'BANKFRAME_OPENED','BANKFRAME_CLOSED','PLAYERBANKSLOTS_CHANGED','BANK_TABS_CHANGED','BAG_CONTAINER_UPDATE','LOOT_OPENED','LOOT_CLOSED','UI_ERROR_MESSAGE'}) do self:RegisterEvent(event) end
         self:RegisterEvent('GROUP_ROSTER_UPDATE'); self:RegisterEvent('PLAYER_GUILD_UPDATE'); self:RegisterEvent('PLAYER_ENTERING_WORLD')
         self:RegisterEvent('PLAYER_LOGIN'); self:RegisterEvent('BAG_UPDATE_DELAYED'); self:RegisterEvent('GET_ITEM_INFO_RECEIVED')
         self:RegisterEvent('ITEM_DATA_LOAD_RESULT')
@@ -201,17 +203,18 @@ frame:SetScript('OnEvent', function(self, event, ...)
     elseif event == 'PLAYER_LOGIN' then
         F.Minimap.Init(); F.Updates.Login()
         if F.UI and F.UI.HookBagContainers then pcall(F.UI.HookBagContainers) end
-        if F.UI and F.UI.BagBadges then pcall(F.UI.BagBadges) end
         if F.db.settings.sharing then F.Net.ScheduleSync() end
         if F.Settings and F.Settings.RegisterBlizzardOptions then pcall(F.Settings.RegisterBlizzardOptions) end
     elseif event=='GROUP_ROSTER_UPDATE' or event=='PLAYER_GUILD_UPDATE' or event=='PLAYER_ENTERING_WORLD' then
         F.RefreshIdentityAliases(); F.CleanSelfAliases()
+        -- Only channels not reached yet hear the version. A real group or guild change
+        -- is detected by Net.Tick, which then syncs that channel once; roster churn
+        -- and loading screens no longer rebroadcast profiles.
         F.Updates.ScheduleAll(1)
-        if F.db.settings.sharing then F.Net.ScheduleSync() end
         F.UI.DataChanged()
     elseif event=='GET_ITEM_INFO_RECEIVED' or event=='ITEM_DATA_LOAD_RESULT' then
-        if F.Catalog and F.Catalog.InvalidateMaterials then F.Catalog.InvalidateMaterials() end
-        if F.UI and F.UI.BagBadges then pcall(F.UI.BagBadges) end
+        -- Fires hundreds of times while item data loads. Material answers do not
+        -- depend on it (see Catalog.IsCraftMaterial), so no cache flush or bag sweep.
         if F.LootAdvisor and F.LootAdvisor.Event then F.LootAdvisor.Event(event,...) end
         F.Theme.TooltipEvent(event,...); F.UI.DataChanged()
     elseif event=='LOOT_OPENED' or event=='LOOT_CLOSED' or event=='UI_ERROR_MESSAGE' then

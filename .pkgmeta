@@ -1,6 +1,11 @@
 package-as: ForeverNet
 enable-nolib-creation: no
 
+# The packager posts this file as the release changelog (current version only).
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
 # Keep all runtime Lua, locale files, fonts and their licenses.
 ignore:
   - docs
@@ -11,4 +16,5 @@ ignore:
   - README.md
   - PROJECT.md
   - CHANGELOG.md
+  - TROUBLESHOOTING.md
   - requirements-dev.txt

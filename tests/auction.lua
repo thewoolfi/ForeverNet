@@ -13,16 +13,20 @@ C_AuctionHouse={
     GetCommoditySearchResultInfo=function(_,i) return offers[i] end,
     RequestMoreCommoditySearchResults=function() pages=pages+1; return false end,
 }
-function hooksecurefunc(_,name,fn) hooks[name]=fn end
+-- C_AuctionHouse post-hooks are recorded by name (the API mock calls them); a hook on
+-- a frame method wraps it the way the client does: original first, then the hook.
+function hooksecurefunc(target,name,fn)
+    if target==C_AuctionHouse then hooks[name]=fn; return end
+    local original=target[name]
+    target[name]=function(...) original(...); fn(...) end
+end
 AuctionHouseFrameDisplayMode={Buy={'Browse'},Sell={'SellFrame'},Auctions={'AuctionsFrame'}}
 AuctionHouseFrame=CreateFrame('Frame'); local frame=AuctionHouseFrame
 frame.MoneyFrameInset=CreateFrame('Frame',nil,frame); frame.MoneyFrameInset:SetHeight(24)
 frame.MoneyFrameBorder=CreateFrame('Frame',nil,frame); frame.MoneyFrameBorder:SetHeight(19)
 frame.Tabs={CreateFrame('Button'),CreateFrame('Button'),CreateFrame('Button')}; frame.tabsForDisplayMode={}
-function PanelTemplates_SetNumTabs(f,count)
-    f.numTabs=count
-    for i=2,count do f.Tabs[i]:SetPoint('TOPLEFT',f.Tabs[i-1],'TOPRIGHT',3,0) end
-end
+local setNumTabs=0
+function PanelTemplates_SetNumTabs(f,count) setNumTabs=setNumTabs+1; f.numTabs=count end
 
 
 function frame:SetDisplayMode(mode)
@@ -39,12 +43,25 @@ function frame:SetDisplayMode(mode)
 end
 -- Restart registration against an API appearing after the test client loaded.
 A.frame=nil; A.Start(); A.open=true
-assert(frame.numTabs==4 and #frame.Tabs==4 and A.tab:GetID()==4)
-assert(frame.tabsForDisplayMode[AuctionHouseFrameDisplayMode.ForeverNet]==4)
-local seen={}
-for _,tab in ipairs(frame.Tabs) do assert(not seen[tab]); seen[tab]=true end
-A.Attach(); assert(#frame.Tabs==4)
-A.tab.scripts.OnClick(); assert(frame.mode==AuctionHouseFrameDisplayMode.ForeverNet)
+-- The native window is left exactly as the client built it: no addon entry in its
+-- display modes or tab list (SetDisplayMode walks the former, tab updates the
+-- latter, and either one taints the auction house and the windows after it).
+assert(#frame.Tabs==3 and frame.numTabs==nil and setNumTabs==0 and next(frame.tabsForDisplayMode)==nil)
+assert(AuctionHouseFrameDisplayMode.ForeverNet==nil and frame.ForeverNetPanel==nil)
+for _,mode in pairs(AuctionHouseFrameDisplayMode) do for _,child in ipairs(mode) do assert(child~='ForeverNetPanel') end end
+assert(A.tab and A.tab.template=='UIPanelButtonTemplate' and A.tab:GetText()=='ForeverNet')
+local tabPoint,tabAnchor=A.tab:GetPoint(1)
+assert(tabPoint=='LEFT' and tabAnchor==frame.Tabs[3], 'our button must follow the last native tab')
+A.Attach(); assert(#frame.Tabs==3)
+-- Our button toggles our own panel; the native display mode is never driven.
+A.tab.scripts.OnClick(); assert(A.panel:IsShown() and frame.mode==nil)
+A.tab.scripts.OnClick(); assert(not A.panel:IsShown() and frame.mode==nil)
+A.tab.scripts.OnClick(); assert(A.panel:IsShown())
+-- A native tab click shows native content: the secure post-hook hides our panel.
+frame:SetDisplayMode(AuctionHouseFrameDisplayMode.Buy)
+assert(frame.mode==AuctionHouseFrameDisplayMode.Buy and not A.panel:IsShown())
+A.tab.scripts.OnClick(); assert(A.panel:IsShown() and frame.mode==AuctionHouseFrameDisplayMode.Buy)
+assert(A.panel:GetFrameLevel()>frame:GetFrameLevel()+10, 'panel must lie over the native content')
 assert(A.panel.points.BOTTOMRIGHT[3]>=36)
 for _,style in ipairs({'classic','modern'}) do
     F.Theme.SetStyle(style); A.Render()
@@ -68,8 +85,8 @@ assert(not A.Scan({'item:2318'}))
 A.tab.scripts.OnClick()
 assert(A.Scan({'item:900'})); A.Tick(1); assert(not A.running and A.skipped==1 and not M.data.snapshots['item:900'])
 assert(A.Scan({'item:2318'})); A.Tick(1)
-A.frame.scripts.OnEvent(A.frame,'AUCTION_HOUSE_CLOSED'); assert(not A.running and #A.pending==0)
-A.open=true; assert(A.Scan({'item:2318'}))
+A.frame.scripts.OnEvent(A.frame,'AUCTION_HOUSE_CLOSED'); assert(not A.running and #A.pending==0 and not A.panel:IsShown())
+A.open=true; A.tab.scripts.OnClick(); assert(A.Scan({'item:2318'}))
 for i=1,150 do A.Tick(1) end
 assert(not A.running and A.skipped==1) -- Bounded retries, no infinite loading.
 -- Bid-only / own lots / different item variants never become buyout prices.
@@ -86,15 +103,19 @@ A.Read(200,false,key)
 local quote=M.Quote('item:200',1); assert(quote.cost==600 and quote.bought==2 and quote.partial)
 offers[1].unitPrice='secret'; A.Read(2318,true,A.Key(2318))
 assert(M.data.snapshots['item:2318'].complete==false)
--- Preserve a tab added by another addon; use the actual registered index.
+-- A tab added by another addon stays where it is; our button goes after it and the
+-- tab list is not touched. Hidden native tabs are skipped when placing it.
 local otherFrame=CreateFrame('Frame'); otherFrame.Tabs={CreateFrame('Button'),CreateFrame('Button'),CreateFrame('Button')}
-otherFrame.tabsForDisplayMode={}; otherFrame.SetDisplayMode=frame.SetDisplayMode
+otherFrame.tabsForDisplayMode={}; otherFrame.SetDisplayMode=function(self,mode) self.mode=mode end
 local thirdParty=CreateFrame('Button',nil,otherFrame,'AuctionHouseFrameDisplayModeTabTemplate')
 thirdParty.displayMode={'ThirdPartyPanel'}; otherFrame.tabsForDisplayMode[thirdParty.displayMode]=4
 AuctionHouseFrame=otherFrame; A.panel=nil; A.Attach()
-assert(#otherFrame.Tabs==5 and A.tab:GetID()==5 and otherFrame.Tabs[4]==thirdParty)
-assert(otherFrame.tabsForDisplayMode[thirdParty.displayMode]==4 and otherFrame.tabsForDisplayMode[A.tab.displayMode]==5)
-A.Attach(); assert(#otherFrame.Tabs==5)
+assert(#otherFrame.Tabs==4 and otherFrame.Tabs[4]==thirdParty and otherFrame.tabsForDisplayMode[thirdParty.displayMode]==4)
+local _,anchor=A.tab:GetPoint(1); assert(anchor==thirdParty)
+thirdParty:Hide(); A.PositionTab(); _,anchor=A.tab:GetPoint(1); assert(anchor==otherFrame.Tabs[3])
+thirdParty:Show(); A.frame.scripts.OnEvent(A.frame,'AUCTION_HOUSE_SHOW')
+_,anchor=A.tab:GetPoint(1); assert(anchor==thirdParty and A.open and not A.panel:IsShown())
+A.Attach(); assert(#otherFrame.Tabs==4)
 -- Long translated controls/progress must not overlap or use hard-coded widths.
 for _,locale in ipairs(F.LocaleOrder) do
     F.db.settings.locale=locale
@@ -104,7 +125,7 @@ for _,locale in ipairs(F.LocaleOrder) do
         assert(y>=12+A.description:GetStringHeight())
         assert(A.progress:GetText()=='' and A.results:GetWidth()==width-48)
         local maxHeight=0
-        for _,b in ipairs({A.scanButton,A.stopButton,A.marketButton}) do
+        for _,b in ipairs({A.scanButton,A.stopButton,A.marketButton,A.closeButton}) do
             assert(b:GetHeight()>=b.measure:GetStringHeight()+8)
             assert(b.point[2]+b:GetWidth()<=width-14)
             maxHeight=math.max(maxHeight,b:GetHeight())

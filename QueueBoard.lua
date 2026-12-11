@@ -205,7 +205,7 @@ function U.RenderQueue()
                 (missing>0 and F.L('MISSING_REASON_'..plan.missingReasons[item])..'\n'..U.PriceText(item,missing) or m.stock<m.quantity and F.L('VIS_MAKE') or F.L('VIS_READY')),
             run=function()
                 if #m.alternatives>0 then U.queueSourceItem=id; U.Status()
-                elseif F.Auction.open then local ok,why=F.Auction.Search(id); if not ok then F.Print(why) end
+                elseif F.Auction.open then local _,why=F.Auction.Search(id); if why then F.Print(why) end
                 else U.FindCrafters(id,math.min(10000,math.max(1,missing))) end
             end}
     end

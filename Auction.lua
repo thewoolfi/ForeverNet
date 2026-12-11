@@ -10,31 +10,29 @@ end
 function A.Key(id)
     return {itemID=id,itemLevel=0,itemSuffix=0,battlePetSpeciesID=0}
 end
--- Hand the player to Blizzard's normal name search, including their filters.
--- No purchase, quantity selection, or fabricated browse result is performed.
+-- Put the item name into the native search box and let the player press Enter.
+-- Nothing in the auction house window is driven from here: no display mode,
+-- category or search call. Changing those from addon code taints the window's
+-- state, and the client then blocks secure actions that read it later (using an
+-- item from the bags was the reported symptom).
 function A.Search(item)
     local frame=AuctionHouseFrame
-    local bar=frame and frame.SearchBar
     local id=type(item)=='string' and tonumber(item:match('^item:(%d+)$'))
     if not id or not M.Number(id,1,2147483647) then return false,F.L('MARKET_API_UNAVAILABLE') end
     if not A.open or not frame or not frame:IsShown() then return false,F.L('TRACK_AH_CLOSED') end
-    if not bar or not bar.SetSearchText or not bar.StartSearch or not frame.SetDisplayMode or
-        not frame.GetCategoriesList or not AuctionHouseFrameDisplayMode or not AuctionHouseFrameDisplayMode.Buy then
-        return false,F.L('MARKET_API_UNAVAILABLE')
-    end
-    if call('IsThrottledMessageSystemReady')~=true then return false,F.L('TRACK_WAIT_SEARCH') end
+    local bar=frame.SearchBar
+    local box=bar and bar.SearchBox
+    if not box or not box.SetText then return false,F.L('MARKET_API_UNAVAILABLE') end
     local getInfo=C_Item and C_Item.GetItemInfo or GetItemInfo
     local ok,name=false,nil
     if getInfo then ok,name=pcall(getInfo,id) end
     if not ok or type(name)~='string' or name=='' then return false,F.L('TRACK_LOADING') end
-    local categories=frame:GetCategoriesList()
-    if not categories or not categories.SetSelectedCategory then return false,F.L('MARKET_API_UNAVAILABLE') end
     A.Cancel()
-    frame:SetDisplayMode(AuctionHouseFrameDisplayMode.Buy)
-    categories:SetSelectedCategory(nil)
-    bar:SetSearchText(name)
-    bar:StartSearch()
-    return true
+    if A.panel then A.panel:Hide() end
+    if bar.IsVisible and not bar:IsVisible() then return false,F.L('TRACK_OPEN_BUY_TAB') end
+    box:SetText(name)
+    if box.SetFocus then box:SetFocus() end
+    return true,F.L('TRACK_SEARCH_READY')
 end
 local function sameKey(a,b)
     if type(a)~='table' or type(b)~='table' then return false end
@@ -154,20 +152,25 @@ local function text(parent,width,x,y,size)
     F.Theme.Text(label,false,size or 14); return label
 end
 function A.Render()
-    if not A.panel then return end
+    if not A.panel or not A.title then return end
     A.LayoutPanel()
     F.Theme.RefreshFonts()
+    A.title:SetText('ForeverNet')
     A.description:SetText(F.L('MARKET_SCAN_HELP'))
     A.scanButton:SetText(F.L('MARKET_SCAN')); A.scanButton:SetEnabled(A.open and not A.running)
     A.stopButton:SetText(F.L('CANCEL')); A.stopButton:SetEnabled(not not A.running)
     A.marketButton:SetText(F.L('PAGE_market'))
+    A.closeButton:SetText(F.L('CLOSE'))
     A.progress:SetText((A.status and F.L(A.status) or '')..(A.total and ' '..string.format(F.L('MARKET_PROGRESS'),A.finished or 0,A.total,A.skipped or 0) or ''))
     local width=math.max(340,A.panel:GetWidth()>0 and A.panel:GetWidth() or 768)
+    A.title:SetWidth(width-28); A.title:SetHeight(0)
+    A.title:ClearAllPoints(); A.title:SetPoint('TOPLEFT',14,-12)
     A.description:SetWidth(width-28); A.description:SetHeight(0)
-    local y=12+A.description:GetStringHeight()+10
-    local controlWidth=(width-44)/3
+    A.description:ClearAllPoints(); A.description:SetPoint('TOPLEFT',14,-(12+A.title:GetStringHeight()+6))
+    local y=12+A.title:GetStringHeight()+6+A.description:GetStringHeight()+10
+    local controlWidth=(width-52)/4
     local height=0
-    for i,b in ipairs({A.scanButton,A.stopButton,A.marketButton}) do
+    for i,b in ipairs({A.scanButton,A.stopButton,A.marketButton,A.closeButton}) do
         b:ClearAllPoints(); b:SetPoint('TOPLEFT',14+(i-1)*(controlWidth+8),-y)
         height=math.max(height,F.Theme.FitButton(b,controlWidth))
     end
@@ -201,37 +204,60 @@ function A.Render()
 end
 function A.LayoutPanel()
     if not A.panel or not A.host then return end
-    -- Native MoneyFrameInset ends 27px above the window bottom (XML), not
-    -- inside the content area. Reserve its strip in either addon theme.
+    -- The panel lies over the native content, which stays in its current mode
+    -- underneath. It covers everything below the title bar and stops above the
+    -- native money strip (MoneyFrameInset ends 27px above the window bottom).
     local frame=A.host
     local bottom=math.max(36,frame.MoneyFrameInset and frame.MoneyFrameInset:GetHeight()+11 or 0,
         frame.MoneyFrameBorder and frame.MoneyFrameBorder:GetHeight()+14 or 0)
-    A.panel:ClearAllPoints(); A.panel:SetPoint('TOPLEFT',16,-40); A.panel:SetPoint('BOTTOMRIGHT',-16,bottom)
+    A.panel:ClearAllPoints(); A.panel:SetPoint('TOPLEFT',6,-26); A.panel:SetPoint('BOTTOMRIGHT',-6,bottom)
+    A.panel:SetFrameLevel(frame:GetFrameLevel()+40)
+end
+-- Our button sits after the last native tab. It is not one of the window's tabs:
+-- tab templates add themselves to the window's Tabs list, and SetDisplayMode walks
+-- every entry of AuctionHouseFrameDisplayMode. An addon entry in either taints the
+-- auction house, and through it every window shown after it (the bank included).
+function A.PositionTab()
+    local frame,tab=A.host,A.tab
+    if not frame or not tab then return end
+    local last
+    if type(frame.Tabs)=='table' then
+        for _,native in ipairs(frame.Tabs) do
+            if native~=tab and native.IsShown and native:IsShown() then last=native end
+        end
+    end
+    tab:ClearAllPoints()
+    if last then tab:SetPoint('LEFT',last,'RIGHT',4,0)
+    else tab:SetPoint('TOPLEFT',frame,'BOTTOMLEFT',12,2) end
+    tab:SetText('ForeverNet')
+    F.Theme.FitButton(tab,math.max(96,(tab:GetFontString() and tab:GetFontString():GetUnboundedStringWidth() or 70)+28))
+end
+function A.SetPanelShown(shown)
+    if not A.panel then return end
+    if shown then A.panel:Show() else A.panel:Hide() end
+    if A.tab and A.tab.LockHighlight then
+        if shown then A.tab:LockHighlight() else A.tab:UnlockHighlight() end
+    end
 end
 function A.Attach()
     local frame=AuctionHouseFrame
-    if A.panel or not frame or type(frame.Tabs)~='table' or not frame.tabsForDisplayMode or not AuctionHouseFrameDisplayMode or
-        not frame.SetDisplayMode or not PanelTemplates_SetNumTabs then return end
-    local panel=CreateFrame('Frame',nil,frame,'BackdropTemplate'); panel:SetPoint('TOPLEFT',16,-40); panel:SetPoint('BOTTOMRIGHT',-16,10)
-    F.Theme.Skin(panel,true); panel:Hide()
-    A.panel,A.host=panel,frame; frame.ForeverNetPanel=panel; A.LayoutPanel()
-    local mode={'ForeverNetPanel'}; AuctionHouseFrameDisplayMode.ForeverNet=mode
-    local tab=CreateFrame('Button',nil,frame,'AuctionHouseFrameDisplayModeTabTemplate'); tab:SetText('ForeverNet'); tab.displayMode=mode
-    -- PanelTabButtonTemplate inherits parentArray="Tabs": CreateFrame has
-    -- already registered the tab in the real client. Do not append it twice.
-    local index
-    for i,registered in ipairs(frame.Tabs) do if registered==tab then index=i; break end end
-    if not index then frame.Tabs[#frame.Tabs+1]=tab; index=#frame.Tabs end
-    tab:SetID(index); frame.tabsForDisplayMode[mode]=index
-    PanelTemplates_SetNumTabs(frame,#frame.Tabs)
-    tab:SetScript('OnClick',function() frame:SetDisplayMode(mode) end)
-    A.tab=tab
-    if hooksecurefunc and frame.UpdateTitle then
-        hooksecurefunc(frame,'UpdateTitle',function()
-            if frame.displayMode==mode then frame:SetTitle('ForeverNet') end
-        end)
+    if A.panel or not frame then return end
+    local panel=CreateFrame('Frame',nil,frame,'BackdropTemplate')
+    F.Theme.Skin(panel,true); panel:EnableMouse(true)
+    if panel.EnableMouseWheel then panel:EnableMouseWheel(true) end
+    panel:Hide()
+    A.panel,A.host=panel,frame; A.LayoutPanel()
+    local tab=CreateFrame('Button',nil,frame,'UIPanelButtonTemplate')
+    tab:SetSize(110,26); F.Theme.Button(tab)
+    tab:SetScript('OnClick',function() A.SetPanelShown(not A.panel:IsShown()) end)
+    A.tab=tab; A.PositionTab()
+    -- A native tab click shows that tab's content; our panel steps aside. This is a
+    -- secure post-hook: the native method runs unchanged and first.
+    if hooksecurefunc and type(frame.SetDisplayMode)=='function' then
+        hooksecurefunc(frame,'SetDisplayMode',function() A.SetPanelShown(false) end)
     end
-    A.description=text(panel,730,14,-12,14)
+    A.title=text(panel,730,14,-12,16)
+    A.description=text(panel,730,14,-36,14)
     local function control(x,width,action)
         local b=CreateFrame('Button',nil,panel,'UIPanelButtonTemplate'); b:SetPoint('TOPLEFT',x,-70); b:SetSize(width,24); F.Theme.Button(b); b:SetScript('OnClick',action); return b
     end
@@ -246,6 +272,7 @@ function A.Attach()
     end)
     A.stopButton=control(296,160,function() A.Cancel() end)
     A.marketButton=control(468,270,function() F.UI.Navigate('market') end)
+    A.closeButton=control(14,120,function() A.SetPanelShown(false) end)
     A.progress=text(panel,728,14,-102,12)
     local scroll=F.Theme.ScrollFrame(panel); A.scroll=scroll; scroll:SetPoint('TOPLEFT',14,-140); scroll:SetPoint('BOTTOMRIGHT',-28,14)
     A.scrollChild=CreateFrame('Frame',nil,scroll); A.scrollChild:SetSize(700,300); scroll:SetScrollChild(A.scrollChild)
@@ -261,8 +288,11 @@ function A.Start()
         'COMMODITY_SEARCH_RESULTS_ADDED','COMMODITY_SEARCH_RESULTS_UPDATED','ITEM_SEARCH_RESULTS_UPDATED','ITEM_SEARCH_RESULTS_ADDED','AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED'}) do frame:RegisterEvent(event) end
     frame:SetScript('OnEvent',function(_,event,arg)
         if event=='ADDON_LOADED' then A.Attach()
-        elseif event=='AUCTION_HOUSE_SHOW' then A.open=true; A.Attach(); A.Render()
-        elseif event=='AUCTION_HOUSE_CLOSED' then A.open=false; A.Cancel()
+        elseif event=='AUCTION_HOUSE_SHOW' then
+            A.open=true; A.Attach(); A.SetPanelShown(false)
+            -- Other addons add their tabs on the same event; place ours after them.
+            C_Timer.After(0,function() A.PositionTab() end)
+        elseif event=='AUCTION_HOUSE_CLOSED' then A.open=false; A.Cancel(); A.SetPanelShown(false)
         elseif event=='AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED' and A.active then A.active.waited=15
         elseif event=='COMMODITY_SEARCH_RESULTS_RECEIVED' then
             if A.active and A.active.commodity then A.Results(A.active.id,true,A.active.key) end

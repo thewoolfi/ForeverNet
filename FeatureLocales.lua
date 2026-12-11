@@ -1036,3 +1036,22 @@ for locale,values in pairs(settingsSubtitles) do
     end
 end
 
+
+-- Auction lookup without driving the auction house window: the name goes into the
+-- native search box and the player starts the search.
+local auctionLookup={
+enUS={'The item name is in the auction search box. Press Enter to search.','Open the Buy tab of the auction house, then try again.'},
+ruRU={'Название вставлено в поиск аукциона. Нажмите Enter, чтобы найти.','Откройте вкладку «Покупка» на аукционе и повторите.'},
+deDE={'Der Gegenstandsname steht im Suchfeld des Auktionshauses. Drücke Enter, um zu suchen.','Öffne im Auktionshaus den Reiter Kaufen und versuche es erneut.'},
+frFR={'Le nom de l’objet est dans la recherche de l’hôtel des ventes. Appuyez sur Entrée pour chercher.','Ouvrez l’onglet Acheter de l’hôtel des ventes, puis réessayez.'},
+esES={'El nombre del objeto está en la búsqueda de la casa de subastas. Pulsa Intro para buscar.','Abre la pestaña Comprar de la casa de subastas y vuelve a intentarlo.'},
+itIT={'Il nome dell’oggetto è nella ricerca della casa d’aste. Premi Invio per cercare.','Apri la scheda Acquista della casa d’aste e riprova.'},
+ptBR={'O nome do item está na busca da casa de leilões. Pressione Enter para buscar.','Abra a aba Comprar da casa de leilões e tente novamente.'},
+koKR={'아이템 이름을 경매장 검색창에 입력했습니다. Enter 키를 눌러 검색하세요.','경매장의 구매 탭을 연 다음 다시 시도하세요.'},
+zhCN={'物品名称已填入拍卖行搜索框。按回车键搜索。','请先打开拍卖行的购买标签，然后重试。'},
+zhTW={'物品名稱已填入拍賣場搜尋框。按 Enter 鍵搜尋。','請先開啟拍賣場的購買分頁，然後重試。'},
+}
+auctionLookup.enGB=auctionLookup.enUS; auctionLookup.esMX=auctionLookup.esES
+for locale,values in pairs(auctionLookup) do
+    F.Locales[locale].TRACK_SEARCH_READY=values[1]; F.Locales[locale].TRACK_OPEN_BUY_TAB=values[2]
+end

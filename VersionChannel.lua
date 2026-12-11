@@ -2,6 +2,9 @@ local _,F=...
 local V=F.Updates
 V.prefix='ForeverNetVer'
 V.pending,V.lastSent,V.time={},{},0
+-- A channel hears our version once per session. Loading screens and roster updates
+-- only announce to channels we have not reached yet (a new group or instance).
+V.announced={}
 local function home() return Enum and Enum.PartyCategory and Enum.PartyCategory.Home or LE_PARTY_CATEGORY_HOME or 1 end
 local function instance() return Enum and Enum.PartyCategory and Enum.PartyCategory.Instance or LE_PARTY_CATEGORY_INSTANCE or 2 end
 function V.ChannelAvailable(channel)
@@ -28,20 +31,22 @@ function V.Schedule(channel,delay,reply)
     else V.pending[channel]={due=due,attempts=0,reply=reply} end
     return true
 end
-function V.ScheduleAll(delay)
+function V.ScheduleAll(delay,force)
     local count=0
     for _,channel in ipairs({'GUILD','PARTY','RAID','INSTANCE_CHAT'}) do
-        if V.Schedule(channel,delay,false) then count=count+1 end
+        if (force or not V.announced[channel]) and V.Schedule(channel,delay,false) then count=count+1 end
     end
     return count
 end
 function V.CheckNow()
     if not V.available then return false,F.L('API обмена недоступен.') end
-    if V.ScheduleAll(0)==0 then return false,F.L('UPDATE_VERSION_NO_CHANNEL') end
+    if V.ScheduleAll(0,true)==0 then return false,F.L('UPDATE_VERSION_NO_CHANNEL') end
     return true,F.L('UPDATE_VERSION_QUEUED')
 end
 function V.Tick(elapsed)
     V.time=V.time+elapsed
+    -- Wait, without spending attempts, while the client restricts addon messages.
+    if F.Net and F.Net.Restricted and F.Net.Restricted() then return end
     for channel,pending in pairs(V.pending) do
         if not V.ChannelAvailable(channel) then V.pending[channel]=nil
         elseif pending.due<=V.time then
@@ -50,7 +55,7 @@ function V.Tick(elapsed)
             if send then ok,result=pcall(send,V.prefix,'1|'..F.version,channel) end
             local success=Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.Success or 0
             if ok and (result==nil or result==true or result==success) then
-                V.lastSent[channel]=V.time; V.pending[channel]=nil
+                V.lastSent[channel]=V.time; V.pending[channel]=nil; V.announced[channel]=true
             else
                 pending.attempts=pending.attempts+1
                 if pending.attempts>=5 then V.pending[channel]=nil

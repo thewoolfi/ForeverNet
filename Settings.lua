@@ -1102,42 +1102,13 @@ function S.RegisterBlizzardOptions()
     end
 end
 
-function S.Open(subCategory)
+-- Always our own window. Opening Blizzard's settings panel from addon code shows a
+-- native UI panel from insecure code; the panel manager then carries that taint
+-- into the windows opened after it. The ForeverNet category stays registered, so a
+-- player can still open it from Esc > Options > AddOns.
+function S.Open()
     S.Ensure()
     S.RegisterBlizzardOptions()
-
-    local opened = false
-    if Settings and Settings.OpenToCategory and S.blizzardCategory then
-        pcall(function()
-            local targetCat = S.blizzardCategory
-            if subCategory and S.blizzardSubcategories and S.blizzardSubcategories[subCategory] then
-                targetCat = S.blizzardSubcategories[subCategory]
-            end
-            if targetCat and targetCat.GetID then
-                Settings.OpenToCategory(targetCat:GetID())
-                opened = true
-            elseif targetCat then
-                Settings.OpenToCategory(targetCat)
-                opened = true
-            end
-        end)
-    end
-    if not opened and InterfaceOptionsFrame_OpenToCategory then
-        pcall(function()
-            local targetPanel = S.blizzPanels and S.blizzPanels.overview
-            if subCategory and S.blizzPanels and S.blizzPanels[subCategory] then
-                targetPanel = S.blizzPanels[subCategory]
-            end
-            if targetPanel then
-                InterfaceOptionsFrame_OpenToCategory(targetPanel)
-                InterfaceOptionsFrame_OpenToCategory(targetPanel)
-                opened = true
-            end
-        end)
-    end
-
-    if not opened then
-        S.languageMenu:Hide(); S.Refresh(); S.scroll:SetVerticalScroll(0); S.frame:Show()
-    end
+    S.languageMenu:Hide(); S.Refresh(); S.scroll:SetVerticalScroll(0); S.frame:Show()
 end
 

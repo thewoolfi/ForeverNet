@@ -105,67 +105,52 @@ F.localProfile.recipes['spell:gear']=nil
 F.Touch()
 C.InvalidateMaterials()
 
--- The badge lives on one overlay frame we own for standalone frames (such as
--- Blizzard container buttons), so a Blizzard item button can never cover it.
-local holder=CreateFrame('Frame',nil,UIParent)
+-- The badge is a small frame on the icon's own button. It takes that button's strata
+-- and level (windows and tooltips above the bags cover it), and it moves, clips and
+-- hides together with the button. There is no screen-wide overlay any more.
+local holder=CreateFrame('Frame',nil,UIParent); holder:SetFrameLevel(7)
 local icon=holder:CreateTexture(nil,'ARTWORK'); icon:SetSize(32,32); icon:SetPoint('TOPLEFT',0,0)
 U.MaterialBadge(icon,'item:9501')
-assert(icon.foreverNetBadge and icon.foreverNetBadge.shown)
-assert(icon.foreverNetBadge.texture==U.BADGE_ICON)
-assert(icon.foreverNetBadge.width>0 and icon.foreverNetBadge.width<=13)
-assert(icon.foreverNetBadge.parent==U.BadgeLayer(), 'badge is not on the overlay layer')
-assert(U.BadgeLayer().strata=='TOOLTIP', 'overlay layer is not above the UI')
-
--- For icons inside a scrollable container (e.g. recipe list rows in U.list or network cards in U.body),
--- the badge must be created directly on the item's parent frame so that Blizzard's ScrollFrame
--- clips it natively and prevents it from leaking outside the window.
-local scrollHolder=CreateFrame('Frame',nil,U.body)
-local scrollIcon=scrollHolder:CreateTexture(nil,'ARTWORK'); scrollIcon:SetSize(32,32); scrollIcon:SetPoint('TOPLEFT',0,0)
-U.MaterialBadge(scrollIcon,'item:9501')
-assert(scrollIcon.foreverNetBadge and scrollIcon.foreverNetBadge.shown)
-assert(scrollIcon.foreverNetBadge.parent==scrollHolder, 'scrollable badge must be parented to its container for clipping')
-assert(scrollIcon.foreverNetBadge.border and scrollIcon.foreverNetBadge.border.parent==scrollHolder, 'scrollable border must be parented to container')
--- The badge sits inside the icon's top-right corner, anchored to the icon region
--- itself so no absolute screen maths is involved.
-local point,relativeTo,relativePoint,offsetX,offsetY=icon.foreverNetBadge:GetPoint(1)
-assert(point=='TOPRIGHT', 'badge anchor point is '..tostring(point))
-assert(relativeTo==icon and relativePoint=='TOPRIGHT',
-    'badge is not anchored to the icon region')
+local badge=U.BadgeOf(icon)
+assert(badge and badge:IsShown() and U.BadgeShown(icon))
+assert(badge:GetParent()==holder, 'badge is not on the icon owner')
+assert(badge:GetFrameLevel()==holder:GetFrameLevel()+3, 'badge is not just above its owner')
+assert(badge.strata==nil, 'badge forces its own strata instead of inheriting the owner')
+assert(U.BadgeLayer==nil and U.badgeLayer==nil, 'a screen-wide overlay still exists')
+assert(rawget(icon,'foreverNetBadge')==nil, 'a field was written into the icon object')
+assert(badge.hammer.texture==U.BADGE_ICON)
+assert(badge.width>0 and badge.width<=13)
+-- The badge sits inside the icon's top-right corner, anchored to the icon region.
+local point,relativeTo,relativePoint,offsetX,offsetY=badge:GetPoint(1)
+assert(point=='TOPRIGHT' and relativeTo==icon and relativePoint=='TOPRIGHT', 'badge is not anchored to the icon corner')
 assert(offsetX==1 and offsetY==-1, 'badge offsets do not place it inside the corner')
-assert(icon.foreverNetBadge:GetWidth()<icon:GetWidth(),
-    'badge is not smaller than the icon')
-assert(icon.foreverNetBadge.border and icon.foreverNetBadge.border.shown, 'badge border is missing or hidden')
-local bpoint1,brelTo1,brelPoint1,boffsetX1,boffsetY1=icon.foreverNetBadge.border:GetPoint(1)
-local bpoint2,brelTo2,brelPoint2,boffsetX2,boffsetY2=icon.foreverNetBadge.border:GetPoint(2)
+assert(badge:GetWidth()<icon:GetWidth(), 'badge is not smaller than the icon')
+local bpoint1,_,_,boffsetX1,boffsetY1=badge.border:GetPoint(1)
+local bpoint2,_,_,boffsetX2,boffsetY2=badge.border:GetPoint(2)
 assert((bpoint1=='TOPLEFT' and boffsetX1==-2 and boffsetY1==2) or (bpoint2=='TOPLEFT' and boffsetX2==-2 and boffsetY2==2),
     'badge border TOPLEFT offset is not -2, 2')
 assert((bpoint1=='BOTTOMRIGHT' and boffsetX1==2 and boffsetY1==-2) or (bpoint2=='BOTTOMRIGHT' and boffsetX2==2 and boffsetY2==-2),
     'badge border BOTTOMRIGHT offset is not 2, -2')
-local cr,cg,cb,ca=icon.foreverNetBadge.border:GetColorTexture()
+local cr,cg,cb,ca=badge.border:GetColorTexture()
 assert(cr==0.92 and cg==0.78 and cb==0.20 and ca==0.92, 'badge border color is not soft yellow')
-assert(icon.foreverNetBadge.border.mask and icon.foreverNetBadge.border.mask.texture=='Interface\\CharacterFrame\\TempPortraitAlphaMask',
-    'badge border missing rounded corner mask')
-assert(icon.foreverNetBadge.mask and icon.foreverNetBadge.mask.texture=='Interface\\CharacterFrame\\TempPortraitAlphaMask',
-    'badge icon missing rounded corner mask')
-U.MaterialBadge(icon,'item:9503')
-assert(not icon.foreverNetBadge.shown)
-assert(not icon.foreverNetBadge.border.shown, 'badge border remained shown when badge hidden')
-U.MaterialBadge(icon,nil)
-assert(not icon.foreverNetBadge.shown)
-assert(not icon.foreverNetBadge.border.shown, 'badge border remained shown when item is nil')
--- Icons whose parent cannot host a texture simply go without a badge, and an
--- unlaid-out icon must not raise or leave a visible badge behind.
+assert(badge.border.mask and badge.border.mask.texture==U.BADGE_MASK, 'badge border missing rounded mask')
+assert(badge.hammer.mask and badge.hammer.mask.texture==U.BADGE_MASK, 'badge icon missing rounded mask')
+U.MaterialBadge(icon,'item:9503'); assert(not U.BadgeShown(icon))
+U.MaterialBadge(icon,nil); assert(not U.BadgeShown(icon))
+-- Hiding the owner hides the badge with it, without any polling.
+U.MaterialBadge(icon,'item:9501'); holder:Hide(); assert(not badge:IsVisible()); holder:Show(); assert(badge:IsVisible())
+-- Icons whose owner cannot host a frame simply go without a badge.
 U.MaterialBadge(setmetatable({},{__index=function() return nil end}),'item:9501')
-local bare=holder:CreateTexture(nil,'ARTWORK')
-U.MaterialBadge(bare,'item:9501')
-assert(bare.foreverNetBadge and not bare.foreverNetBadge.shown)
--- An icon with no usable position must not draw a badge in the wrong place. A frame
--- that was never given a size reports no geometry, which is exactly that case.
+-- An icon without layout yet still gets a corner badge of the default size.
 local unsized=CreateFrame('Frame',nil,U.body)
 local unsizedIcon=unsized:CreateTexture(nil,'ARTWORK')
 U.MaterialBadge(unsizedIcon,'item:9501')
-assert(unsizedIcon.foreverNetBadge==nil or not unsizedIcon.foreverNetBadge.shown,
-    'a badge was drawn for an icon with no position')
+assert(U.BadgeShown(unsizedIcon) and U.BadgeOf(unsizedIcon).width<=13)
+-- In our scroll lists the badge belongs to the row, so the scroll frame clips it.
+local scrollHolder=CreateFrame('Frame',nil,U.body)
+local scrollIcon=scrollHolder:CreateTexture(nil,'ARTWORK'); scrollIcon:SetSize(32,32)
+U.MaterialBadge(scrollIcon,'item:9501'); assert(U.BadgeOf(scrollIcon):GetParent()==scrollHolder)
+
 
 -- The bank list keeps crafting materials only, largest amount first.
 F.db.banks=F.db.banks or {}
@@ -236,127 +221,144 @@ F.localProfile.recipes['spell:testbadge']=nil
 C.InvalidateMaterials()
 F.db.banks[F.me]=nil
 
--- The bag sweep reads the containers' own Items tables through the read-only
--- container API. ContainerFrame1..N are empty placeholders in this client, so the
--- sweep must also look at the combined bag frame.
-assert(type(U.BagBadges)=='function')
-assert(type(U.BagContainers)=='function')
+-- Bags: a secure post-hook on each container's own UpdateItems redraw keeps badges
+-- current. The mock wraps a method the way the client does: original, then hook.
+local hookCalls={}
+function hooksecurefunc(target,name,fn)
+    if type(target)=='string' then target,name,fn=_G,target,name end
+    local original=target[name]
+    assert(type(original)=='function','hooked a missing method '..tostring(name))
+    hookCalls[#hookCalls+1]=name
+    target[name]=function(...) local a,b,c=original(...); fn(...); return a,b,c end
+end
 C_Container=C_Container or {}
-
 -- The bank block above removed the recipe that makes item:9501 a crafting material.
 F.localProfile.recipes['spell:testbadge']={name='Test badge',output='item:9500',quantity=1,
     profession='skill:202',blueprint=false,reagents={['item:9501']=2,['item:9502']=1},stations={}}
 C.InvalidateMaterials()
 assert(C.IsCraftMaterial('item:9501'))
 
--- A combined-bag style container: the Items table holds the real buttons.
 local combined=CreateFrame('Frame','ContainerFrameCombinedBags',UIParent)
 local bagButton=CreateFrame('Button',nil,combined)
 bagButton.icon=bagButton:CreateTexture(nil,'ARTWORK'); bagButton.icon:SetSize(36,36)
-bagButton.icon:SetPoint('TOPLEFT',0,0)
 bagButton.GetBagID=function() return 0 end
 bagButton.GetID=function() return 1 end
 combined.Items={bagButton}
-C_Container.GetContainerItemInfo=function() return {itemID=9501,stackCount=3} end
-U.BagBadges()
-assert(bagButton.icon.foreverNetBadge and bagButton.icon.foreverNetBadge.shown,
-    'badge missing on a combined-bag button')
--- When a container is closed, its badges must be hidden even if slots contain materials.
-combined:Hide()
-U.BagBadges()
-assert(not bagButton.icon.foreverNetBadge.shown, 'closed container showed badges')
-combined:Show()
-U.BagBadges()
-assert(bagButton.icon.foreverNetBadge.shown, 'reopened container did not restore badges')
--- A slot holding something that is not a crafting material loses the badge again.
--- 88888 is deliberately absent from every signal: not a known material, no recipe.
-C_Container.GetContainerItemInfo=function() return {itemID=88888,stackCount=1} end
-U.BagBadges()
-assert(not bagButton.icon.foreverNetBadge.shown)
--- A slot holding a grey junk item (quality 0) never shows a badge even if itemID is a known material.
-C_Container.GetContainerItemInfo=function() return {itemID=9501,quality=0,stackCount=1} end
-U.BagBadges()
-assert(not bagButton.icon.foreverNetBadge.shown, 'junk item with quality 0 showed badge')
-C_Container.GetContainerItemInfo=function() return nil end
-U.BagBadges()
-assert(not bagButton.icon.foreverNetBadge.shown)
-
--- A gap in the Items table must stop that container like the client's own iterator,
--- and a nil entry must never abort the sweep for the other containers.
+local redraws=0
+function combined:UpdateItems() redraws=redraws+1 end -- the client's own redraw
+local contents={itemID=9501,stackCount=3}
+C_Container.GetContainerItemInfo=function() return contents end
+U.HookBagContainers()
+combined:UpdateItems()
+assert(redraws==1 and U.BadgeShown(bagButton.icon), 'badge missing after the client redraw')
+U.HookBagContainers(); combined:UpdateItems(); assert(redraws==2)
+local updateHooks=0
+for _,name in ipairs(hookCalls) do if name=='UpdateItems' then updateHooks=updateHooks+1 end end
+assert(updateHooks==1, 'a container was hooked more than once')
+assert(U.BadgeOf(bagButton.icon):GetParent()==bagButton, 'bag badge is not on the slot button')
+-- The badge follows the slot: other items, grey junk and an emptied slot lose it.
+contents={itemID=88888,stackCount=1}; combined:UpdateItems(); assert(not U.BadgeShown(bagButton.icon))
+contents={itemID=9501,quality=0,stackCount=1}; combined:UpdateItems(); assert(not U.BadgeShown(bagButton.icon))
+contents=nil; combined:UpdateItems(); assert(not U.BadgeShown(bagButton.icon))
+contents={itemID=9501,stackCount=3}; combined:UpdateItems(); assert(U.BadgeShown(bagButton.icon))
+-- Bag, bank and item-data events no longer sweep anything themselves.
+local swept=0
+local savedRefresh,savedBank=U.RefreshContainer,U.RefreshBankBadges
+U.RefreshContainer=function(...) swept=swept+1; return savedRefresh(...) end
+U.RefreshBankBadges=function(...) swept=swept+1; return savedBank(...) end
+for _,event in ipairs({'BAG_UPDATE_DELAYED','BAG_CONTAINER_UPDATE','PLAYERBANKSLOTS_CHANGED','BANK_TABS_CHANGED'}) do F.Bank.Event(event) end
+for i=1,50 do frames[1].scripts.OnEvent(frames[1],'GET_ITEM_INFO_RECEIVED',9501,true) end
+assert(swept==0, 'an event swept bags; only the client redraw may')
+U.RefreshContainer,U.RefreshBankBadges=savedRefresh,savedBank
+-- A full refresh (settings toggle, /fn badges) reaches every container through the
+-- client's read-only iterator, skipping iconless buttons and empty containers.
 local numbered=CreateFrame('Frame','ContainerFrame1',UIParent)
 local good=CreateFrame('Button',nil,numbered)
-good.icon=good:CreateTexture(nil,'ARTWORK'); good.icon:SetSize(36,36); good.icon:SetPoint('TOPLEFT',0,0)
-good.GetBagID=function() return 1 end
-good.GetID=function() return 2 end
-numbered.Items={good}
-C_Container.GetContainerItemInfo=function() return {itemID=9501,stackCount=3} end
-U.BagBadges()
-assert(good.icon.foreverNetBadge and good.icon.foreverNetBadge.shown,
-    'the numbered container was not swept')
-
--- A container whose first table entry is nil is skipped without raising.
-local weird=CreateFrame('Frame','ContainerFrame2',UIParent)
-weird.Items={}
-U.BagBadges()
-assert(good.icon.foreverNetBadge.shown, 'an odd container broke the sweep')
-
--- A button without an icon field is skipped, not fatal.
+good.icon=good:CreateTexture(nil,'ARTWORK'); good.icon:SetSize(36,36)
+good.GetBagID=function() return 1 end; good.GetID=function() return 2 end
 local noIcon=CreateFrame('Button',nil,numbered)
-noIcon.GetBagID=function() return 1 end
-noIcon.GetID=function() return 3 end
-numbered.Items={noIcon,good}
-U.BagBadges()
-assert(good.icon.foreverNetBadge.shown, 'a button without an icon broke the sweep')
-
--- Classic container frame: has no .Items table, button has no GetBagID,
--- button is named ContainerFrame3Item1 and bagID comes from parent container:GetID().
+noIcon.GetBagID=function() return 1 end; noIcon.GetID=function() return 3 end
+function numbered:EnumerateValidItems()
+    local list,i={noIcon,good},0
+    return function() i=i+1; if list[i] then return i,list[i] end end
+end
+local weird=CreateFrame('Frame','ContainerFrame2',UIParent); weird.Items={}
+U.BagBadges(); assert(U.BadgeShown(good.icon), 'the numbered container was not refreshed')
+-- A closed container hides its badges together with its buttons.
+numbered:Hide(); U.BagBadges(); assert(not U.BadgeOf(good.icon):IsVisible(), 'a closed container showed badges')
+numbered:Show(); U.BagBadges(); assert(U.BadgeShown(good.icon) and U.BadgeOf(good.icon):IsVisible())
+-- The combined bag and a hidden per-bag frame can list the same button. Refreshing
+-- the hidden frame must not clear the badge the visible one just drew.
+local shared=CreateFrame('Frame','ContainerFrame4',UIParent); shared.Items={good}; shared:Hide()
+U.BagBadges(); assert(U.BadgeShown(good.icon), 'a hidden container cleared a shared button badge')
+ContainerFrame4=nil
+-- Classic-style container: no Items table and no GetBagID; bag from the parent id.
 local classicBag=CreateFrame('Frame','ContainerFrame3',UIParent)
-classicBag:SetID(2)
-classicBag.size=16
+classicBag:SetID(2); classicBag.size=16
 local classicBtn=CreateFrame('Button','ContainerFrame3Item1',classicBag)
 classicBtn:SetID(1)
-classicBtn.GetBagID=nil -- explicitly absent in Classic
-classicBtn.icon=classicBtn:CreateTexture(nil,'ARTWORK'); classicBtn.icon:SetSize(36,36); classicBtn.icon:SetPoint('TOPLEFT',0,0)
+classicBtn.icon=classicBtn:CreateTexture(nil,'ARTWORK'); classicBtn.icon:SetSize(36,36)
 classicBag.Item1=classicBtn
-C_Container.GetContainerItemInfo=function(b, s)
-    if b==2 and s==1 then return {itemID=9501,stackCount=2} end
-    return nil
-end
-classicBag:Show()
-U.BagBadges()
-assert(classicBtn.icon.foreverNetBadge and classicBtn.icon.foreverNetBadge.shown,
-    'classic container button without GetBagID missing badge')
-classicBag:Hide()
-U.BagBadges()
-assert(not classicBtn.icon.foreverNetBadge.shown,
-    'hidden classic container button showed badge')
-classicBag=nil; ContainerFrame3=nil; ContainerFrame3Item1=nil
-
--- A client without the container API, or without any container at all, stays quiet.
-ContainerFrameCombinedBags=nil; ContainerFrame1=nil; ContainerFrame2=nil
-NUM_CONTAINER_FRAMES=nil
-U.BagBadges()
-local savedApi=C_Container.GetContainerItemInfo
-C_Container.GetContainerItemInfo=nil
-U.BagBadges()
-C_Container.GetContainerItemInfo=savedApi
-assert(U.MaterialBadge(holder.icon,nil)==nil)
-
--- The sweep is bounded, so a huge container cannot lock up the client.
+C_Container.GetContainerItemInfo=function(b,s) if b==2 and s==1 then return {itemID=9501,stackCount=2} end end
+U.BagBadges(); assert(U.BadgeShown(classicBtn.icon), 'classic container button missing badge')
+classicBag:Hide(); U.BagBadges(); assert(not U.BadgeOf(classicBtn.icon):IsVisible())
+ContainerFrame3=nil; ContainerFrame3Item1=nil
+-- The refresh is bounded, so a huge container cannot lock up the client.
 local huge=CreateFrame('Frame','ContainerFrame1',UIParent)
 huge.Items={}
 for index=1,U.MAX_BAG_SLOTS+50 do
     local button=CreateFrame('Button',nil,huge)
     button.icon=button:CreateTexture(nil,'ARTWORK'); button.icon:SetSize(36,36)
-    button.icon:SetPoint('TOPLEFT',0,0)
     button.GetBagID=function() return 1 end
-    button.GetID=function() return 1 end
+    button.GetID=function() return index end
     huge.Items[index]=button
 end
 C_Container.GetContainerItemInfo=function() return {itemID=9501,stackCount=1} end
 U.BagBadges()
-assert(huge.Items[1].icon.foreverNetBadge.shown)
-ContainerFrame1=nil
+assert(U.BadgeShown(huge.Items[1].icon) and U.BadgeOf(huge.Items[U.MAX_BAG_SLOTS+1].icon)==nil)
+-- No containers or no container API at all stays quiet.
+ContainerFrameCombinedBags=nil; ContainerFrame1=nil; ContainerFrame2=nil
+NUM_CONTAINER_FRAMES=nil
+U.BagBadges()
+local savedApi=C_Container.GetContainerItemInfo
+C_Container.GetContainerItemInfo=nil; U.BagBadges(); C_Container.GetContainerItemInfo=savedApi
+
+-- Bank: pooled BankPanel buttons. Each button's own Refresh gets a post-hook when the
+-- panel generates or refreshes its slots, so reused buttons follow their new slot.
+local bankFrame=CreateFrame('Frame','BankFrame',UIParent)
+local panel=CreateFrame('Frame',nil,bankFrame); bankFrame.BankPanel=panel
+local activeButtons={}
+function panel:EnumerateValidItems() local i=0; return function() i=i+1; return activeButtons[i] end end
+function panel:GenerateItemSlotsForSelectedTab() for _,b in ipairs(activeButtons) do b:Refresh() end end
+function panel:RefreshAllItemsForSelectedTab() for _,b in ipairs(activeButtons) do b:Refresh() end end
+local function bankButton(tab,slot)
+    local b=CreateFrame('Button',nil,panel)
+    b.icon=b:CreateTexture(nil,'ARTWORK'); b.icon:SetSize(36,36)
+    b.tab,b.slot,b.refreshes=tab,slot,0
+    b.GetBankTabID=function(self) return self.tab end
+    b.GetContainerSlotID=function(self) return self.slot end
+    b.Refresh=function(self) self.refreshes=self.refreshes+1 end
+    return b
+end
+local bankSlots={}
+C_Container.GetContainerItemInfo=function(bag,slot) return bankSlots[bag..':'..slot] end
+bankSlots['6:1']={itemID=1210,stackCount=2} -- Shadowgem, a bundled material
+local slotA=bankButton(6,1); activeButtons={slotA}
+U.bankPanelHooked=nil; U.HookBagContainers()
+panel:GenerateItemSlotsForSelectedTab()
+assert(U.BadgeShown(slotA.icon), 'bank badge missing after the panel generated its slots')
+assert(U.BadgeOf(slotA.icon):GetParent()==slotA, 'bank badge is not on the bank button')
+bankSlots['6:1']=nil; slotA:Refresh(); assert(not U.BadgeShown(slotA.icon), 'bank badge stayed on an emptied slot')
+-- Page switch: the pooled button now shows another slot.
+bankSlots['7:5']={itemID=9501,stackCount=1}; slotA.tab,slotA.slot=7,5; slotA:Refresh()
+assert(U.BadgeShown(slotA.icon), 'a reused bank button kept the previous slot state')
+panel:GenerateItemSlotsForSelectedTab(); panel:RefreshAllItemsForSelectedTab()
+local refreshHooks=0
+for _,name in ipairs(hookCalls) do if name=='Refresh' then refreshHooks=refreshHooks+1 end end
+assert(refreshHooks==1, 'a bank button was hooked more than once')
+-- Opening or closing the bank schedules the stock scan only.
+F.Bank.Event('BANKFRAME_OPENED'); F.Bank.Event('BANKFRAME_CLOSED')
+BankFrame=nil
 
 -- The expand control carries a word, not a bare symbol, and flips its label.
 local collapsedText=F.L('BANK_EXPAND')
@@ -384,10 +386,10 @@ for _,row in ipairs(U.sourceRows or {}) do
 end
 U.visualExpanded['bank/materials']=nil
 
--- U.BagDiagnose must execute without crashing on drawTrace.
-U.BagDiagnose()
+-- The diagnostic summary runs without errors.
+U.BadgeReport()
 
--- Badges beyond 200 get independent textures, never colliding or stealing #200.
+-- Every icon gets its own badge; nothing is pooled or shared between icons.
 local badgeIcons={}
 for index=1,210 do
     local f=CreateFrame('Frame',nil,U.body)
@@ -396,98 +398,9 @@ for index=1,210 do
     badgeIcons[index]=ic
     U.MaterialBadge(ic,'item:9501')
 end
-assert(badgeIcons[200].foreverNetBadge~=badgeIcons[201].foreverNetBadge,
-    'badge 201 shared texture with badge 200')
-assert(badgeIcons[201].foreverNetBadge~=badgeIcons[202].foreverNetBadge,
-    'badge 202 shared texture with badge 201')
-assert(badgeIcons[200].foreverNetBadge.shown, 'badge 200 was lost')
-assert(badgeIcons[201].foreverNetBadge.shown, 'badge 201 was lost')
+assert(U.BadgeOf(badgeIcons[200])~=U.BadgeOf(badgeIcons[201]) and U.BadgeOf(badgeIcons[201])~=U.BadgeOf(badgeIcons[202]))
+assert(U.BadgeShown(badgeIcons[200]) and U.BadgeShown(badgeIcons[201]))
 
--- Active badge ticker: if an icon becomes hidden, the ticker hides its badge.
-local testFrame=CreateFrame('Frame',nil,UIParent)
-testFrame:SetSize(32,32); testFrame:Show()
-local testIcon=testFrame:CreateTexture(nil,'ARTWORK'); testIcon:SetSize(32,32); testIcon:Show()
-U.MaterialBadge(testIcon,'item:9501')
-assert(testIcon.foreverNetBadge and testIcon.foreverNetBadge.shown)
-testIcon:Hide()
-assert(not testIcon:IsVisible())
-if U.BadgeLayer().scripts and U.BadgeLayer().scripts.OnUpdate then
-    U.BadgeLayer().scripts.OnUpdate(U.BadgeLayer(), 0.1)
-end
-assert(not testIcon.foreverNetBadge.shown, 'badge stayed shown after target icon was hidden')
-assert(not testIcon.foreverNetBadge.border.shown, 'badge border stayed shown after target icon was hidden')
-
--- Bank slots sweep: bank items in BankSlotsFrame / BankFrameItem1..N show badges when bank is open.
-local bankFrame=CreateFrame('Frame','BankFrame',UIParent)
-local bankSlots=CreateFrame('Frame','BankSlotsFrame',bankFrame)
-local bankItem1=CreateFrame('Button','BankFrameItem1',bankSlots)
-bankItem1:SetID(1)
-bankItem1.icon=bankItem1:CreateTexture(nil,'ARTWORK'); bankItem1.icon:SetSize(36,36); bankItem1.icon:SetPoint('TOPLEFT',0,0)
-bankSlots.Item1=bankItem1
-C_Container.GetContainerItemInfo=function(bag, slot)
-    if (bag==-1 or bag==BANK_CONTAINER) and slot==1 then return {itemID=9501,stackCount=5} end
-    return nil
-end
-bankFrame:Hide()
-U.BagBadges()
-assert(bankItem1.icon.foreverNetBadge==nil or not bankItem1.icon.foreverNetBadge.shown,
-    'bank item showed badge while bank was closed')
-bankFrame:Show()
-U.BagBadges()
-assert(bankItem1.icon.foreverNetBadge and bankItem1.icon.foreverNetBadge.shown,
-    'bank item missing badge while bank was open')
-assert(bankItem1.icon.foreverNetBadge.border and bankItem1.icon.foreverNetBadge.border.shown,
-    'bank item missing yellow border on badge')
--- Changing bank item to non-material hides badge.
-C_Container.GetContainerItemInfo=function() return {itemID=88888,stackCount=1} end
-U.BagBadges()
-assert(not bankItem1.icon.foreverNetBadge.shown, 'non-material bank item showed badge')
-assert(not bankItem1.icon.foreverNetBadge.border.shown, 'non-material bank item showed border')
--- Closing bank frame hides badge even if item is a material.
-C_Container.GetContainerItemInfo=function(bag, slot)
-    if (bag==-1 or bag==BANK_CONTAINER) and slot==1 then return {itemID=9501,stackCount=5} end
-    return nil
-end
-U.BagBadges()
-assert(bankItem1.icon.foreverNetBadge.shown)
-bankFrame:Hide()
-U.BagBadges()
-assert(not bankItem1.icon.foreverNetBadge.shown, 'closed bank frame showed badge')
-assert(not bankItem1.icon.foreverNetBadge.border.shown, 'closed bank frame showed border')
--- PLAYERBANKSLOTS_CHANGED event triggers bank badge sweep.
-bankFrame:Show()
-F.Bank.Event('PLAYERBANKSLOTS_CHANGED')
-assert(bankItem1.icon.foreverNetBadge.shown, 'PLAYERBANKSLOTS_CHANGED did not refresh bank badges')
-bankFrame:Hide()
-F.Bank.Event('BANKFRAME_CLOSED')
-BankFrame=nil; BankSlotsFrame=nil; BankFrameItem1=nil
-
--- Modern BankPanel sweep: item buttons with EnumerateValidItems / GetBankTabID / GetContainerSlotID
-local modernBankFrame=CreateFrame('Frame','BankFrame',UIParent)
-local modernBankPanel=CreateFrame('Frame','BankPanel',modernBankFrame)
-local modernBtn=CreateFrame('Button',nil,modernBankPanel)
-modernBtn.icon=modernBtn:CreateTexture(nil,'ARTWORK'); modernBtn.icon:SetSize(36,36); modernBtn.icon:SetPoint('TOPLEFT',0,0)
-modernBtn.GetBankTabID=function() return 100 end
-modernBtn.GetContainerSlotID=function() return 1 end
-modernBankPanel.EnumerateValidItems=function()
-    return function(_, prev)
-        if prev==nil then return modernBtn end
-        return nil
-    end
-end
-C_Container.GetContainerItemInfo=function(bag, slot)
-    if bag==100 and slot==1 then return {itemID=1210,stackCount=2} end -- Shadowgem
-    return nil
-end
-modernBankFrame:Show(); modernBankPanel:Show()
-F.Bank.Event('BANKFRAME_OPENED')
-assert(modernBtn.icon.foreverNetBadge and modernBtn.icon.foreverNetBadge.shown,
-    'modern BankPanel button missing badge')
-modernBankFrame:Hide(); modernBankPanel:Hide()
-F.Bank.Event('BANKFRAME_CLOSED')
-assert(not modernBtn.icon.foreverNetBadge.shown,
-    'BANKFRAME_CLOSED did not hide modern BankPanel badge')
-BankFrame=nil; BankPanel=nil
 
 -- Setting to toggle material badges on and off
 F.Settings.Open()
@@ -503,25 +416,25 @@ assert(F.db.settings.materialBadges==false)
 assert(not U.BadgesEnabled())
 local testIcon=CreateFrame('Frame',nil,UIParent):CreateTexture(nil,'ARTWORK'); testIcon:SetSize(32,32)
 U.MaterialBadge(testIcon,'item:9501')
-assert(not testIcon.foreverNetBadge or not testIcon.foreverNetBadge.shown, 'badge drawn while setting disabled')
+assert(not U.BadgeShown(testIcon), 'badge drawn while setting disabled')
 
 -- Slash command /fn badges on / off
 F.Command('badges on')
 assert(F.db.settings.materialBadges==true and U.BadgesEnabled())
 assert(badgeCheck:GetChecked(), 'settings checkbox did not reflect badges on')
 U.MaterialBadge(testIcon,'item:9501')
-assert(testIcon.foreverNetBadge and testIcon.foreverNetBadge.shown, 'badge missing after badges on')
+assert(U.BadgeShown(testIcon), 'badge missing after badges on')
 
 F.Command('badges off')
 assert(F.db.settings.materialBadges==false and not U.BadgesEnabled())
 assert(not badgeCheck:GetChecked(), 'settings checkbox did not reflect badges off')
-assert(not testIcon.foreverNetBadge.shown, 'badge not hidden after badges off')
+assert(not U.BadgeShown(testIcon), 'badge not hidden after badges off')
 
 -- Re-enabling via checkbox restores badges
 badgeCheck:SetChecked(true); badgeCheck.scripts.OnClick(badgeCheck)
 assert(F.db.settings.materialBadges==true and U.BadgesEnabled())
 U.MaterialBadge(testIcon,'item:9501')
-assert(testIcon.foreverNetBadge.shown, 'badge not shown after re-enabling setting')
+assert(U.BadgeShown(testIcon), 'badge not shown after re-enabling setting')
 
 -- Tooltip on hover
 badgeCheck.scripts.OnEnter(badgeCheck)

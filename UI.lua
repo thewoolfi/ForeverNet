@@ -1310,7 +1310,7 @@ function U.RenderMarket()
         actions={{text=F.L('MARKET_SCAN'),enabled=F.Auction.open==true,run=function()
             if F.Auction.panel and AuctionHouseFrame then AuctionHouseFrame:SetDisplayMode(AuctionHouseFrameDisplayMode.ForeverNet) end
             local ok,why=F.Auction.Scan({entry.item}); if why then F.Print(why) end
-        end},{text=F.L('TRACK_SEARCH'),run=function() local ok,why=F.Auction.Search(entry.item); if not ok then F.Print(why) end end}}},
+        end},{text=F.L('TRACK_SEARCH'),run=function() local _,why=F.Auction.Search(entry.item); if why then F.Print(why) end end}}},
         {section=true,title=F.L('MARKET_HISTORY')..' ('..days..'d)',hint=F.L('MARKET_HISTORY_HELP'),
             actions={{text='30d / 90d',run=function() U.historyDays=days==30 and 90 or 30; U.RenderMarket() end}}}}
     local points=F.Market.History(entry.item,days)
@@ -1401,12 +1401,7 @@ function U.ShowSourceRows(entries,offset)
     U.sourceRows=U.sourceRows or {}; U.chainRows=entries
     for _,row in ipairs(U.sourceRows) do
         row:Hide()
-        if row.icon and row.icon.foreverNetBadge then
-            row.icon.foreverNetBadge:Hide()
-            if U.badgeLayer and U.badgeLayer.activeBadges then
-                U.badgeLayer.activeBadges[row.icon.foreverNetBadge]=nil
-            end
-        end
+        if row.icon then U.HideBadge(row.icon) end
     end
     U.bodyText:Hide()
     local y=offset or 0
@@ -1614,12 +1609,7 @@ function U.ShowCards(entries,offset)
     U.cards=U.cards or {}
     for _,card in ipairs(U.cards) do
         card:Hide()
-        if card.icon and card.icon.foreverNetBadge then
-            card.icon.foreverNetBadge:Hide()
-            if U.badgeLayer and U.badgeLayer.activeBadges then
-                U.badgeLayer.activeBadges[card.icon.foreverNetBadge]=nil
-            end
-        end
+        if card.icon then U.HideBadge(card.icon) end
     end
     local y=offset or 0
     for start=1,#entries,2 do

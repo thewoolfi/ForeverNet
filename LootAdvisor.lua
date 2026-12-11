@@ -242,20 +242,40 @@ function L.FormatMoney(copper)
     return table.concat(parts, ' ')
 end
 
+-- Deleting is irreversible, so every step is checked: an item already on the cursor
+-- would be swapped into the slot by the pickup and deleted instead, and the bag may
+-- have changed since the list was built.
 function L.DiscardItem(entry)
     if not entry or not entry.bag or not entry.slot then return false end
+    if (CursorHasItem and CursorHasItem()) or (GetCursorInfo and GetCursorInfo()) then return false end
+    local api = C_Container
+    if entry.itemID and api and api.GetContainerItemID then
+        if api.GetContainerItemID(entry.bag, entry.slot) ~= entry.itemID then return false end
+    end
+    if api and api.GetContainerItemInfo then
+        local info = api.GetContainerItemInfo(entry.bag, entry.slot)
+        if type(info) == 'table' and info.isLocked then return false end
+    end
 
+    local deleted = false
     pcall(function()
-        if C_Container and C_Container.PickupContainerItem then
-            C_Container.PickupContainerItem(entry.bag, entry.slot)
+        if api and api.PickupContainerItem then
+            api.PickupContainerItem(entry.bag, entry.slot)
         elseif PickupContainerItem then
             PickupContainerItem(entry.bag, entry.slot)
         end
-
+        if GetCursorInfo then
+            local kind, id = GetCursorInfo()
+            if kind ~= 'item' or (entry.itemID and id ~= entry.itemID) then
+                if ClearCursor then ClearCursor() end
+                return
+            end
+        end
         if DeleteCursorItem then
-            DeleteCursorItem()
+            DeleteCursorItem(); deleted = true
         end
     end)
+    if not deleted then return false end
 
     if C_Timer and C_Timer.After then
         C_Timer.After(0.15, function()
@@ -814,17 +834,20 @@ function L.Event(event, ...)
             end
         end
     elseif event == 'BAG_UPDATE_DELAYED' or event == 'BAG_UPDATE' or event == 'GET_ITEM_INFO_RECEIVED' or event == 'ITEM_DATA_LOAD_RESULT' then
-        if L.frame and L.frame:IsShown() then
-            if L.FreeSlotsCount() > 0 and L.PendingLootCount() <= 0 then
-                L.Hide()
-            else
-                local updated = L.ScanCandidates()
-                if #updated == 0 then
+        -- Item data events arrive in bursts; one rescan per burst is enough.
+        if L.frame and L.frame:IsShown() and not L.rescanPending then
+            L.rescanPending = true
+            local function rescan()
+                L.rescanPending = nil
+                if not (L.frame and L.frame:IsShown()) then return end
+                if L.FreeSlotsCount() > 0 and L.PendingLootCount() <= 0 then
                     L.Hide()
                 else
-                    L.Render(updated)
+                    local updated = L.ScanCandidates()
+                    if #updated == 0 then L.Hide() else L.Render(updated) end
                 end
             end
+            if C_Timer and C_Timer.After then C_Timer.After(0.2, rescan) else rescan() end
         end
     end
 end

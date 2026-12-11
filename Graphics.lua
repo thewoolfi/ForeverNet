@@ -13,12 +13,7 @@ function U.HideGraphics()
     for _,group in ipairs({U.visualStats or {},U.visualTiles or {}}) do
         for _,widget in ipairs(group) do
             widget:Hide()
-            if widget.icon and widget.icon.foreverNetBadge then
-                widget.icon.foreverNetBadge:Hide()
-                if U.badgeLayer and U.badgeLayer.activeBadges then
-                    U.badgeLayer.activeBadges[widget.icon.foreverNetBadge]=nil
-                end
-            end
+            if widget.icon then U.HideBadge(widget.icon) end
         end
     end
 end
@@ -59,804 +54,253 @@ function U.ShowVisualStats(entries,offset)
     end
     for i=#entries+1,#U.visualStats do
         U.visualStats[i]:Hide()
-        if U.visualStats[i].icon and U.visualStats[i].icon.foreverNetBadge then
-            U.visualStats[i].icon.foreverNetBadge:Hide()
-            if U.badgeLayer and U.badgeLayer.activeBadges then
-                U.badgeLayer.activeBadges[U.visualStats[i].icon.foreverNetBadge]=nil
-            end
-        end
+        if U.visualStats[i].icon then U.HideBadge(U.visualStats[i].icon) end
     end
     for i=1,#entries do U.visualStats[i]:SetHeight(height) end
     U.bodyText:Hide(); U.body:SetHeight(math.max(240,y+height+16))
     return y+height+10
 end
 -- Crafting-material badge. A small hammer in the top-right corner of an item icon
--- marks items that are used for professions: the client's own item class decides,
--- so a player who has scanned nothing still sees every trade good and reagent.
--- Every icon surface calls U.MaterialBadge right after it sets the item texture.
+-- marks items that professions consume: the client's own item class, a bundled list
+-- and the known recipes decide, so a player who has scanned nothing still sees every
+-- trade good and reagent. Every icon surface calls U.MaterialBadge after it sets the
+-- item texture.
 --
--- A texture cannot create child textures in this client, so the badge is created on
--- the icon's parent frame and anchored to the icon's own coordinates.
+-- Rules, each one fixing a reported problem:
+--  * The badge is a small frame on the icon's own button. It takes that button's
+--    strata and level, so windows and tooltips above the bags cover it, and it moves,
+--    scrolls, clips and hides together with the button. No screen-wide overlay.
+--  * Nothing is written into Blizzard tables or frames' Lua fields: badges are found
+--    through a weak map, and Blizzard methods are only read, never driven.
+--  * Bags and bank refresh from secure post-hooks on the client's own redraw methods
+--    (UpdateItems, Refresh). No timers, no OnUpdate polling, no sweep per bag event.
 U.BADGE_ICON='Interface\\Icons\\INV_Hammer_20'
 U.BADGE_BORDER_COLOR={0.92, 0.78, 0.20, 0.92}
 U.BADGE_BORDER_OFFSET=2
--- One overlay frame owns every badge. It is created above everything else, so a
--- Blizzard item button can never cover the badge, and it keeps the badge's parent
--- under our control instead of a protected container frame.
-U.MAX_BADGES=200
-U.drawTrace={calls=0,noIcon=0,noBadge=0,notMaterial=0,noPosition=0,drawn=0}
+U.BADGE_MASK='Interface\\CharacterFrame\\TempPortraitAlphaMask'
+U.MAX_BAG_SLOTS=400
+U.badges=setmetatable({},{__mode='k'})
 function U.BadgesEnabled()
     return not (F.db and F.db.settings and F.db.settings.materialBadges == false)
 end
-function U.BadgeLayer()
-    if U.badgeLayer then return U.badgeLayer end
-    local layer=CreateFrame('Frame',nil,UIParent)
-    layer:SetAllPoints(UIParent)
-    if layer.SetFrameStrata then layer:SetFrameStrata('TOOLTIP') end
-    if layer.SetFrameLevel then layer:SetFrameLevel(900) end
-    layer.pool, layer.used = {}, 0
-    layer.activeBadges = {}
-    layer.elapsed = 0
-    if layer.SetScript then
-        layer:SetScript('OnUpdate', function(self, elapsed)
-            self.elapsed = (self.elapsed or 0) + elapsed
-            if self.elapsed < 0.08 then return end
-            self.elapsed = 0
-            local active = self.activeBadges
-            if not active or not next(active) then return end
-            for badge, target in pairs(active) do
-                local visible = false
-                if target then
-                    if target.IsVisible then
-                        local ok, vis = pcall(target.IsVisible, target)
-                        if ok and vis then visible = true end
-                    end
-                    if not visible and target.IsShown then
-                        local okShown, shown = pcall(target.IsShown, target)
-                        if okShown and shown then
-                            local parent = target.GetParent and target:GetParent()
-                            if parent and parent.IsVisible then
-                                local okP, pVis = pcall(parent.IsVisible, parent)
-                                if okP and pVis then visible = true end
-                            elseif parent and parent.IsShown then
-                                local okP, pShown = pcall(parent.IsShown, parent)
-                                if okP and pShown then visible = true end
-                            elseif not parent then
-                                visible = true
-                            end
-                        end
-                    end
-                end
-                if not visible then
-                    badge:Hide()
-                    if badge.border then badge.border:Hide() end
-                    if badge.mask then badge.mask:Hide() end
-                    active[badge] = nil
-                end
-            end
-        end)
-    end
-    U.badgeLayer=layer
-    return layer
+function U.BadgeOf(icon) return icon and U.badges[icon] end
+function U.BadgeShown(icon)
+    local badge=U.BadgeOf(icon)
+    return badge~=nil and badge:IsShown()==true
 end
-function U.GetScrollParent(region)
-    local p = region and region.GetParent and region:GetParent()
-    while p do
-        if (p.GetObjectType and p:GetObjectType() == 'ScrollFrame') or p.GetScrollChild then
-            return p
-        end
-        p = p.GetParent and p:GetParent()
-    end
-    return nil
+local function roundMask(frame,texture)
+    if not frame.CreateMaskTexture or not texture.AddMaskTexture then return end
+    local mask=frame:CreateMaskTexture()
+    if not mask then return end
+    if mask.SetTexture then mask:SetTexture(U.BADGE_MASK,'CLAMPTOBLACKADDITIVE','CLAMPTOBLACKADDITIVE') end
+    if mask.SetAllPoints then mask:SetAllPoints(texture) end
+    texture:AddMaskTexture(mask); texture.mask=mask
 end
-function U.BadgeRegion(icon)
-    if not icon then return nil end
-    local badge=icon.foreverNetBadge
-    local parent=icon.GetParent and icon:GetParent()
-    local scrollFrame=U.GetScrollParent and U.GetScrollParent(icon)
-    local layer=(scrollFrame and parent and parent.CreateTexture and parent) or U.BadgeLayer()
-    if not layer then return nil end
-    if not badge then
-        badge=layer:CreateTexture(nil,'OVERLAY',nil,7)
-        badge.isBadgeLayer=(layer==U.badgeLayer)
-        local origHide=badge.Hide
-        badge.Hide=function(self)
-            origHide(self)
-            if self.border then self.border:Hide() end
-            if self.mask then self.mask:Hide() end
-        end
-        local origShow=badge.Show
-        badge.Show=function(self)
-            origShow(self)
-            if self.border then self.border:Show() end
-            if self.mask then self.mask:Show() end
-        end
-        local origSetShown=badge.SetShown
-        badge.SetShown=function(self,shown)
-            origSetShown(self,shown)
-            if self.border then self.border:SetShown(shown) end
-            if self.mask then self.mask:SetShown(shown) end
-        end
-        icon.foreverNetBadge=badge
-        U.allBadges=U.allBadges or {}
-        U.allBadges[#U.allBadges+1]=badge
-        if layer==U.badgeLayer then
-            layer.pool=layer.pool or {}
-            layer.pool[#layer.pool+1]=badge
-            layer.used=#layer.pool
-        end
-    end
-    if not badge.border then
-        local border=layer:CreateTexture(nil,'OVERLAY',nil,6)
-        if border.SetColorTexture then
-            local c=U.BADGE_BORDER_COLOR or {0.92,0.78,0.20,0.92}
-            border:SetColorTexture(c[1],c[2],c[3],c[4] or 1.0)
-        end
-        badge.border=border
-    end
-    if layer.CreateMaskTexture then
-        if badge.border and badge.border.AddMaskTexture and not badge.border.mask then
-            local mask=layer:CreateMaskTexture()
-            if mask then
-                if mask.SetTexture then
-                    mask:SetTexture('Interface\\CharacterFrame\\TempPortraitAlphaMask','CLAMPTOBLACKADDITIVE','CLAMPTOBLACKADDITIVE')
-                end
-                if mask.SetAllPoints then mask:SetAllPoints(badge.border) end
-                badge.border:AddMaskTexture(mask)
-                badge.border.mask=mask
-            end
-        end
-        if badge.AddMaskTexture and not badge.mask then
-            local mask=layer:CreateMaskTexture()
-            if mask then
-                if mask.SetTexture then
-                    mask:SetTexture('Interface\\CharacterFrame\\TempPortraitAlphaMask','CLAMPTOBLACKADDITIVE','CLAMPTOBLACKADDITIVE')
-                end
-                if mask.SetAllPoints then mask:SetAllPoints(badge) end
-                badge:AddMaskTexture(mask)
-                badge.mask=mask
-            end
-        end
-    end
+local function createBadge(icon)
+    local owner=icon.GetParent and icon:GetParent()
+    if type(owner)~='table' or not owner.CreateTexture or not owner.GetFrameLevel then return nil end
+    local badge=CreateFrame('Frame',nil,owner)
+    badge:Hide()
+    badge.border=badge:CreateTexture(nil,'OVERLAY',nil,6)
+    badge.hammer=badge:CreateTexture(nil,'OVERLAY',nil,7)
+    badge.hammer:SetTexture(U.BADGE_ICON); badge.hammer:SetTexCoord(.07,.93,.07,.93)
+    badge.hammer:SetAllPoints(badge)
+    local offset=U.BADGE_BORDER_OFFSET or 2
+    badge.border:SetPoint('TOPLEFT',badge,'TOPLEFT',-offset,offset)
+    badge.border:SetPoint('BOTTOMRIGHT',badge,'BOTTOMRIGHT',offset,-offset)
+    local c=U.BADGE_BORDER_COLOR
+    badge.border:SetColorTexture(c[1],c[2],c[3],c[4] or 1)
+    roundMask(badge,badge.border); roundMask(badge,badge.hammer)
+    badge.icon=icon
+    U.badges[icon]=badge
     return badge
 end
+function U.HideBadge(icon)
+    local badge=U.BadgeOf(icon)
+    if badge then badge:Hide() end
+end
 function U.MaterialBadge(icon,item)
-    U.drawTrace=U.drawTrace or {calls=0,noIcon=0,noBadge=0,notMaterial=0,noPosition=0,drawn=0}
-    U.drawTrace.calls=U.drawTrace.calls+1
-    if not icon then U.drawTrace.noIcon=U.drawTrace.noIcon+1; return end
-    local badge=U.BadgeRegion(icon)
-    if not badge then U.drawTrace.noBadge=U.drawTrace.noBadge+1; return end
-    local show=U.BadgesEnabled() and item~=nil and F.Catalog.IsCraftMaterial(item)
-    badge:SetShown(show)
+    if type(icon)~='table' then return end
+    local show=item~=nil and U.BadgesEnabled() and F.Catalog.IsCraftMaterial(item)
+    local badge=U.badges[icon]
     if not show then
-        U.drawTrace.notMaterial=U.drawTrace.notMaterial+1
-        if U.badgeLayer and U.badgeLayer.activeBadges then U.badgeLayer.activeBadges[badge]=nil end
+        if badge then badge:Hide() end
         return
     end
-    -- Anchored to the icon region itself: the client resolves this correctly across
-    -- frames, so no absolute screen maths is involved and the badge always lands in
-    -- the icon's top-right corner, inside its bounds.
-    if not (icon.GetWidth and icon.GetHeight) then
-        badge:Hide(); U.drawTrace.noPosition=U.drawTrace.noPosition+1
-        if U.badgeLayer and U.badgeLayer.activeBadges then U.badgeLayer.activeBadges[badge]=nil end
-        return
-    end
-    local width,height=icon:GetWidth(),icon:GetHeight()
-    if type(width)~='number' or width<=0 or type(height)~='number' or height<=0 then
-        badge:Hide(); U.drawTrace.noPosition=U.drawTrace.noPosition+1
-        if U.badgeLayer and U.badgeLayer.activeBadges then U.badgeLayer.activeBadges[badge]=nil end
-        return
-    end
+    badge=badge or createBadge(icon)
+    if not badge then return end
+    local owner=badge:GetParent()
+    -- Re-read every time: pooled Blizzard buttons change level between uses.
+    if owner and owner.GetFrameLevel then badge:SetFrameLevel((owner:GetFrameLevel() or 0)+3) end
+    local width=icon.GetWidth and icon:GetWidth()
+    if type(width)~='number' or width<=0 then width=30 end
     local size=math.max(8,math.min(13,width*0.42))
-    badge:ClearAllPoints()
-    badge:SetSize(size,size)
-    badge:SetPoint('TOPRIGHT',icon,'TOPRIGHT',1,-1)
-    badge:SetTexture(U.BADGE_ICON)
-    badge:SetTexCoord(.07,.93,.07,.93)
-    if badge.mask and badge.mask.SetAllPoints then
-        badge.mask:SetAllPoints(badge)
-    end
-    if badge.border then
-        local offset=U.BADGE_BORDER_OFFSET or 2
-        badge.border:ClearAllPoints()
-        badge.border:SetPoint('TOPLEFT',badge,'TOPLEFT',-offset,offset)
-        badge.border:SetPoint('BOTTOMRIGHT',badge,'BOTTOMRIGHT',offset,-offset)
-        if badge.border.SetColorTexture then
-            local c=U.BADGE_BORDER_COLOR or {0.92,0.78,0.20,0.92}
-            badge.border:SetColorTexture(c[1],c[2],c[3],c[4] or 1.0)
-        end
-        if badge.border.mask and badge.border.mask.SetAllPoints then
-            badge.border.mask:SetAllPoints(badge.border)
-        end
+    -- Anchored to the icon once; bag redraws happen often, re-anchoring is not needed.
+    if badge.size~=size then
+        badge:ClearAllPoints()
+        badge:SetSize(size,size)
+        badge:SetPoint('TOPRIGHT',icon,'TOPRIGHT',1,-1)
+        badge.size=size
     end
     badge:Show()
-    if U.badgeLayer and U.badgeLayer.activeBadges then
-        local onLayer=badge.isBadgeLayer or (badge.GetParent and badge:GetParent()==U.badgeLayer)
-        if onLayer then U.badgeLayer.activeBadges[badge]=icon end
-    end
-    U.drawTrace.drawn=U.drawTrace.drawn+1
-    -- TEMPORARY COUNTER: proves in the saved file whether a badge was really drawn.
-    U.badgeDrawn=U.badgeDrawn or {shown=0,noGeometry=0,materials=0}
-    U.badgeDrawn.shown=U.badgeDrawn.shown+1
-    F.db=F.db or {}; F.db.diagnostics=F.db.diagnostics or {}
-    F.db.diagnostics.badgeDrawn=U.badgeDrawn
 end
--- Container frames that can hold item buttons. ContainerFrame1..N are empty XML
--- placeholders in this client, so the combined bag frame and the bank frame are
--- included explicitly.
+-- Container frames that hold bag item buttons: the combined bag and the numbered
+-- per-bag frames.
 function U.BagContainers()
-    local found={}
-    local seen={}
+    local found,seen={},{}
     local function add(frame)
         if type(frame)~='table' or seen[frame] then return end
-        seen[frame]=true
-        found[#found+1]=frame
+        seen[frame]=true; found[#found+1]=frame
     end
     add(_G.ContainerFrameCombinedBags)
     local total=math.max(NUM_CONTAINER_FRAMES or 0, NUM_TOTAL_BAG_FRAMES or 0, 14)
     for index=1,total do add(_G['ContainerFrame'..index]) end
     return found
 end
--- Blizzard fills a container's Items table while drawing it, so a sweep driven only by
--- the bag event sees an empty table. Each container is therefore given a post-hook on
--- its own OnShow, and the sweep runs from a short timer after that, when the buttons
--- exist. hooksecurefunc does not replace the original handler.
-U.bagHooked={}
-U.BAG_SWEEP_DELAY=0.15
-function U.HookBagContainers()
-    local containers=U.BagContainers()
-    local bankPanel=_G.BankPanel or (_G.BankFrame and _G.BankFrame.BankPanel)
-    local extra={_G.BankFrame,_G.BankSlotsFrame,bankPanel}
-    for _,f in ipairs(extra) do
-        if type(f)=='table' then containers[#containers+1]=f end
-    end
-    for _,container in ipairs(containers) do
-        if not U.bagHooked[container] then
-            U.bagHooked[container]=true
-            if container.HookScript then
-                container:HookScript('OnShow',function()
-                    local isBank=(container==_G.BankFrame or container==bankPanel or container==_G.BankSlotsFrame)
-                    if C_Timer and C_Timer.After then
-                        C_Timer.After(U.BAG_SWEEP_DELAY,function()
-                            if isBank then
-                                if U.BankBadges then U.BankBadges() end
-                                if U.BagBadges then U.BagBadges() end
-                            else
-                                if U.BagBadges then U.BagBadges() end
-                            end
-                        end)
-                        C_Timer.After(0.35,function()
-                            if isBank then
-                                if U.BankBadges then U.BankBadges() end
-                                if U.BagBadges then U.BagBadges() end
-                            else
-                                if U.BagBadges then U.BagBadges() end
-                            end
-                        end)
-                    else
-                        if isBank then
-                            if U.BankBadges then U.BankBadges() end
-                            if U.BagBadges then U.BagBadges() end
-                        else
-                            if U.BagBadges then U.BagBadges() end
-                        end
-                    end
-                end)
-                container:HookScript('OnHide',function()
-                    local isBank=(container==_G.BankFrame or container==bankPanel or container==_G.BankSlotsFrame)
-                    if isBank then
-                        if U.HideBankBadges then U.HideBankBadges() end
-                    else
-                        if U.BagBadges then U.BagBadges() end
-                    end
-                end)
+local function iconOf(button)
+    if type(button)~='table' then return nil end
+    return button.icon or button.Icon or button.IconTexture
+end
+-- One slot: the item comes from the read-only container API, junk never qualifies.
+function U.SlotBadge(button,bagID,slotID)
+    local icon=iconOf(button)
+    if not icon then return end
+    local item
+    if U.BadgesEnabled() and type(bagID)=='number' and type(slotID)=='number' then
+        local get=C_Container and C_Container.GetContainerItemInfo
+        if get then
+            local ok,info=pcall(get,bagID,slotID)
+            if ok and type(info)=='table' and type(info.itemID)=='number' and info.quality~=0 then
+                item='item:'..info.itemID
             end
         end
     end
-    -- Hook global bag open/toggle functions
-    if hooksecurefunc and not U.globalBagFunctionsHooked then
-        U.globalBagFunctionsHooked=true
-        for _,fnName in ipairs({'OpenAllBags','ToggleAllBags','OpenBag','ToggleBag','OpenBackpack','ToggleBackpack'}) do
-            if type(_G[fnName])=='function' then
-                pcall(hooksecurefunc,fnName,function()
-                    if C_Timer and C_Timer.After then
-                        C_Timer.After(0.08,function() if U.BagBadges then U.BagBadges() end end)
-                        C_Timer.After(0.25,function() if U.BagBadges then U.BagBadges() end end)
-                    elseif U.BagBadges then
-                        U.BagBadges()
-                    end
-                end)
+    U.MaterialBadge(icon,item)
+end
+-- Buttons of one container, through the client's own read-only iterator when it
+-- exists, otherwise its Items table or ItemN children. Always bounded.
+function U.ContainerButtons(container)
+    local buttons={}
+    if type(container)~='table' then return buttons end
+    if container.EnumerateValidItems then
+        local ok=pcall(function()
+            for _,button in container:EnumerateValidItems() do
+                if #buttons>=U.MAX_BAG_SLOTS then break end
+                buttons[#buttons+1]=button
             end
-        end
+        end)
+        if ok and #buttons>0 then return buttons end
+        buttons={}
     end
-    if bankPanel and not U.bankPanelHooked and hooksecurefunc then
-        U.bankPanelHooked=true
-        for _,method in ipairs({'SetBankType','SelectTab','GenerateItemSlotsForSelectedTab','Refresh','Update'}) do
-            if type(bankPanel[method])=='function' then
-                hooksecurefunc(bankPanel,method,function()
-                    if C_Timer and C_Timer.After then
-                        C_Timer.After(0.05,function() if U.BankBadges then U.BankBadges() end end)
-                        C_Timer.After(0.25,function() if U.BankBadges then U.BankBadges() end end)
-                    else
-                        if U.BankBadges then U.BankBadges() end
-                    end
-                end)
-            end
+    if type(container.Items)=='table' then
+        for index=1,U.MAX_BAG_SLOTS do
+            local button=container.Items[index]
+            if button==nil then break end
+            buttons[#buttons+1]=button
         end
+        return buttons
+    end
+    local name=container.GetName and container:GetName()
+    for index=1,math.min(container.size or 36,U.MAX_BAG_SLOTS) do
+        local button=container['Item'..index] or (name and _G[name..'Item'..index])
+        if button then buttons[#buttons+1]=button end
+    end
+    return buttons
+end
+local function bagAndSlot(button,container)
+    local bagID,slotID
+    if button.GetBagID then local ok,value=pcall(button.GetBagID,button); if ok then bagID=value end end
+    if type(bagID)~='number' and container and container.GetID then
+        local ok,value=pcall(container.GetID,container); if ok then bagID=value end
+    end
+    if button.GetID then local ok,value=pcall(button.GetID,button); if ok then slotID=value end end
+    return bagID,slotID
+end
+-- Hidden containers are skipped, not cleared: the combined bag and the per-bag frames
+-- can list the same buttons, and a badge on a hidden button is hidden with it anyway.
+function U.RefreshContainer(container)
+    if type(container)~='table' then return end
+    if container.IsShown and not container:IsShown() then return end
+    for _,button in ipairs(U.ContainerButtons(container)) do
+        U.SlotBadge(button,bagAndSlot(button,container))
     end
 end
--- Bag buttons are Blizzard's protected container buttons: nothing on them is replaced
--- or hooked. The item comes from the read-only container API and the badge is our own
--- texture on the parent frame. The walk is bounded and stops at the first gap, like
--- the client's own iterator.
-function U.BagContainersWithItems()
-    local count=0
-    for _,container in ipairs(U.BagContainers()) do
-        if type(container.Items)=='table' and next(container.Items)~=nil then count=count+1 end
-    end
-    return count
+function U.BankPanel()
+    return _G.BankPanel or (_G.BankFrame and _G.BankFrame.BankPanel)
 end
-U.MAX_BAG_SLOTS=400
--- TEMPORARY CHAT DIAGNOSTIC: prints what the sweep sees, on demand, in chat.
-function U.BagDiagnose()
-    local get=C_Container and C_Container.GetContainerItemInfo
-    F.Print('bag API: '..(get and 'yes' or 'no'))
-    U.HookBagContainers()
-    local frames=U.BagContainers()
-    F.Print('containers found: '..#frames)
-    F.Print('non-empty Items: '..tostring(U.BagContainersWithItems()))
-    local visited,withItem,material,noTexture=0,0,0,0
-    local samples={}
-    for _,container in ipairs(frames) do
-        local name='?'
-        if container.GetName and container:GetName() then name=tostring(container:GetName()) end
+local function bankButtonSlot(button)
+    local bagID,slotID
+    if button.GetBankTabID then local ok,value=pcall(button.GetBankTabID,button); if ok then bagID=value end end
+    if button.GetContainerSlotID then local ok,value=pcall(button.GetContainerSlotID,button); if ok then slotID=value end end
+    return bagID,slotID
+end
+U.hookedBankButtons=setmetatable({},{__mode='k'})
+local function watchBankButton(button)
+    if U.hookedBankButtons[button] or type(button.Refresh)~='function' or not hooksecurefunc then return end
+    U.hookedBankButtons[button]=true
+    hooksecurefunc(button,'Refresh',function(self) U.SlotBadge(self,bankButtonSlot(self)) end)
+end
+function U.RefreshBankBadges()
+    local panel=U.BankPanel()
+    if type(panel)~='table' or not panel.EnumerateValidItems then return end
+    pcall(function()
         local count=0
-        if type(container.Items)=='table' then
-            for _ in pairs(container.Items) do count=count+1 end
-        end
-        F.Print('  '..name..' items='..count)
-        if get and type(container.Items)=='table' then
-            local index=1
-            while index<=U.MAX_BAG_SLOTS do
-                local button=container.Items[index]
-                if button==nil then break end
-                visited=visited+1
-                if type(button)=='table' and button.GetBagID and button.GetID then
-                    local okBag,bagID=pcall(button.GetBagID,button)
-                    local okSlot,slotID=pcall(button.GetID,button)
-                    if okBag and okSlot and type(bagID)=='number' and type(slotID)=='number' then
-                        local got,info=pcall(get,bagID,slotID)
-                        local itemID=got and type(info)=='table' and info.itemID or nil
-                        if itemID then
-                            withItem=withItem+1
-                            local item='item:'..itemID
-                            local isMaterial=F.Catalog.IsCraftMaterial(item)
-                            if isMaterial then material=material+1 end
-                            if #samples<6 then
-                                samples[#samples+1]=bagID..'/'..slotID..'='..itemID..
-                                    (isMaterial and ' MATERIAL' or ' no')..
-                                    ' icon='..(button.icon and 'yes' or 'NO')
-                            end
-                        end
-                        if not button.icon then noTexture=noTexture+1 end
-                    end
-                end
-                index=index+1
-            end
-        end
-    end
-    F.Print('visited='..visited..' withItem='..withItem..' material='..material..
-        ' noIcon='..noTexture)
-    for _,line in ipairs(samples) do F.Print('  '..line) end
-    F.Print('badge layer: '..(U.BadgeLayer and 'yes' or 'no')..
-        ' drawn='..tostring(U.badgeDrawn and U.badgeDrawn.shown or 0))
-    local layer=U.BadgeLayer and U.BadgeLayer()
-    F.Print('layer frame: '..tostring(layer~=nil)..
-        ' strata='..tostring(layer and layer.GetFrameStrata and layer:GetFrameStrata())..
-        ' level='..tostring(layer and layer.GetFrameLevel and layer:GetFrameLevel()))
-    local t=U.drawTrace
-    F.Print('trace calls='..t.calls..' noIcon='..t.noIcon..' noBadge='..t.noBadge..
-        ' notMaterial='..t.notMaterial..' noPosition='..t.noPosition..' drawn='..t.drawn)
-end
-function U.HideBankBadges()
-    if U.bankBadges then
-        for badge in pairs(U.bankBadges) do
-            if badge and badge.Hide then
-                badge:Hide()
-                if badge.border then badge.border:Hide() end
-                if badge.mask then badge.mask:Hide() end
-            end
-        end
-        U.bankBadges={}
-    end
-end
-function U.BankBadges()
-    if not U.BadgesEnabled() then
-        if U.HideBankBadges then U.HideBankBadges() end
-        return
-    end
-    local get=C_Container and C_Container.GetContainerItemInfo
-    if not get and GetContainerItemInfo then get=GetContainerItemInfo end
-    local getItemID=C_Container and C_Container.GetContainerItemID
-    local bankFrame=_G.BankFrame
-    local bankPanel=_G.BankPanel or (bankFrame and bankFrame.BankPanel)
-    local isFrameShown=bankFrame and bankFrame.IsShown and bankFrame:IsShown()
-    local isPanelShown=bankPanel and bankPanel.IsShown and bankPanel:IsShown()
-    local isBankOpen=F.Bank and F.Bank.open==true
-    local bankShown=false
-    if isFrameShown or isPanelShown then
-        bankShown=true
-    elseif (not bankFrame and not bankPanel) and isBankOpen then
-        bankShown=true
-    end
-
-    if not bankShown then
-        if U.HideBankBadges then U.HideBankBadges() end
-        return
-    end
-    local bankBagID=(Enum and Enum.BagIndex and Enum.BagIndex.Bank) or BANK_CONTAINER or -1
-    local seen={}
-
-    local function processButton(btn,defaultBag,defaultSlot)
-        if type(btn)~='table' or seen[btn] then return end
-        seen[btn]=true
-
-        local texture=btn.icon or btn.Icon or btn.iconTexture or btn.IconTexture or btn.ItemIcon
-        if not texture and btn.GetName then
-            local name=btn:GetName()
-            if name then
-                texture=_G[name..'IconTexture'] or _G[name..'Icon'] or _G[name..'Texture']
-            end
-        end
-        if not texture and btn.GetRegions then
-            for _,reg in ipairs({btn:GetRegions()}) do
-                if reg and reg.GetObjectType and reg:GetObjectType()=='Texture' then
-                    local tex=reg.GetTexture and reg:GetTexture()
-                    if (type(tex)=='number' and tex>0) or (type(tex)=='string' and not tex:find('Border') and not tex:find('Slot')) then
-                        texture=reg
-                        break
-                    end
-                end
-            end
-        end
-        if not texture then return end
-
-        local isShown=bankShown and (not btn.IsShown or btn:IsShown())
-        if not isShown then
-            U.MaterialBadge(texture,nil)
-            return
-        end
-
-        local itemID=nil
-        local bagID=defaultBag
-        local slotID=defaultSlot
-
-        -- 1. Try GetItemLocation
-        if btn.GetItemLocation then
-            local ok,loc=pcall(btn.GetItemLocation,btn)
-            if ok and type(loc)=='table' then
-                if loc.GetBagAndSlot then
-                    local ok2,b,s=pcall(loc.GetBagAndSlot,loc)
-                    if ok2 and type(b)=='number' and type(s)=='number' then bagID,slotID=b,s end
-                end
-                if not itemID and C_Item and C_Item.GetItemID then
-                    local ok3,id=pcall(C_Item.GetItemID,loc)
-                    if ok3 and type(id)=='number' and id>0 then itemID=id end
-                end
-            end
-        end
-
-        -- 2. Try GetBankTabID and GetContainerSlotID (modern BankPanelItemButton)
-        if not bagID and btn.GetBankTabID then
-            local ok,b=pcall(btn.GetBankTabID,btn)
-            if ok and type(b)=='number' then bagID=b end
-        end
-        if not slotID and btn.GetContainerSlotID then
-            local ok,s=pcall(btn.GetContainerSlotID,btn)
-            if ok and type(s)=='number' then slotID=s end
-        end
-
-        -- 3. Try GetBagAndSlot
-        if (not bagID or not slotID) and btn.GetBagAndSlot then
-            local ok,b,s=pcall(btn.GetBagAndSlot,btn)
-            if ok and type(b)=='number' and type(s)=='number' then bagID,slotID=b,s end
-        end
-
-        -- 4. Try GetBagID and GetID
-        if not bagID and btn.GetBagID then
-            local ok,b=pcall(btn.GetBagID,btn)
-            if ok and type(b)=='number' then bagID=b end
-        end
-        if not slotID and btn.GetID then
-            local ok,s=pcall(btn.GetID,btn)
-            if ok and type(s)=='number' then slotID=s end
-        end
-
-        -- 5. Try fields on btn
-        if not bagID and type(btn.bagID)=='number' then bagID=btn.bagID end
-        if not bagID and type(btn.tabID)=='number' then bagID=btn.tabID end
-        if not slotID and type(btn.slotID)=='number' then slotID=btn.slotID end
-        if not slotID and type(btn.containerSlotID)=='number' then slotID=btn.containerSlotID end
-
-        -- 6. Fallback bagID if slotID is known
-        if not bagID and slotID then
-            local selTab=(bankPanel and bankPanel.GetSelectedTabID and bankPanel:GetSelectedTabID())
-                or (bankPanel and bankPanel.selectedTabID)
-                or bankBagID
-            bagID=selTab
-        end
-
-        -- 7. Direct button item methods
-        if not itemID and btn.GetItemID then
-            local ok,id=pcall(btn.GetItemID,btn)
-            if ok and type(id)=='number' and id>0 then itemID=id end
-        end
-        if not itemID and btn.GetItemLink then
-            local ok,link=pcall(btn.GetItemLink,btn)
-            if ok and type(link)=='string' then
-                local id=tonumber(link:match('item:(%d+)'))
-                if id then itemID=id end
-            end
-        end
-        if not itemID and type(btn.itemID)=='number' and btn.itemID>0 then itemID=btn.itemID end
-        if not itemID and type(btn.itemLink)=='string' then
-            local id=tonumber(btn.itemLink:match('item:(%d+)'))
-            if id then itemID=id end
-        end
-
-        -- 8. Query container APIs
-        local itemQuality=nil
-        if bagID and slotID then
-            if get then
-                local ok,info=pcall(get,bagID,slotID)
-                if ok and type(info)=='table' then
-                    if type(info.itemID)=='number' and info.itemID>0 then itemID=info.itemID end
-                    if type(info.quality)=='number' then itemQuality=info.quality end
-                elseif ok and type(info)=='string' then
-                    local _,_,_,q=get(bagID,slotID)
-                    itemQuality=q
-                end
-            end
-            if not itemID and getItemID then
-                local ok,id=pcall(getItemID,bagID,slotID)
-                if ok and type(id)=='number' and id>0 then itemID=id end
-            end
-        end
-
-        if not itemQuality and itemID and F.Catalog and F.Catalog.ItemQuality then
-            itemQuality=F.Catalog.ItemQuality(itemID)
-        end
-
-        if itemQuality==0 then
-            U.MaterialBadge(texture,nil)
-        else
-            U.MaterialBadge(texture,itemID and ('item:'..itemID) or nil)
-        end
-        if texture and texture.foreverNetBadge then
-            U.bankBadges=U.bankBadges or {}
-            U.bankBadges[texture.foreverNetBadge]=true
-        end
-    end
-
-    -- Sweep Classic BankFrame generic slots (BankFrameItem1..28)
-    local bankSlotsFrame=_G.BankSlotsFrame or (_G.BankFrame and _G.BankFrame.BankSlotsFrame)
-    local totalBankSlots=NUM_BANKGENERIC_SLOTS or 28
-    for i=1,totalBankSlots do
-        local btn=(bankSlotsFrame and bankSlotsFrame['Item'..i]) or _G['BankFrameItem'..i]
-        if btn then
-            local slotID=(btn.GetID and btn:GetID()) or i
-            processButton(btn,bankBagID,slotID)
-        end
-    end
-
-    -- Sweep Modern BankPanel
-    if bankPanel then
-        -- EnumerateValidItems (safe 3-arg iterator call)
-        if bankPanel.EnumerateValidItems then
-            local ok,iter,state,init=pcall(bankPanel.EnumerateValidItems,bankPanel)
-            if ok and type(iter)=='function' then
-                pcall(function()
-                    for a,b in iter,state,init do
-                        local btn=(type(a)=='table' and a) or (type(b)=='table' and b)
-                        if btn then processButton(btn) end
-                    end
-                end)
-            elseif ok and type(iter)=='table' then
-                for _,btn in pairs(iter) do
-                    if type(btn)=='table' then processButton(btn) end
-                end
-            end
-        end
-        -- itemButtonPool
-        local pool=bankPanel.itemButtonPool
-        if pool then
-            if pool.EnumerateActive then
-                local ok,iter,state,init=pcall(pool.EnumerateActive,pool)
-                if ok and type(iter)=='function' then
-                    pcall(function()
-                        for a,b in iter,state,init do
-                            local btn=(type(a)=='table' and a) or (type(b)=='table' and b)
-                            if btn then processButton(btn) end
-                        end
-                    end)
-                end
-            end
-            if type(pool.activeObjects)=='table' then
-                for btn in pairs(pool.activeObjects) do
-                    if type(btn)=='table' then processButton(btn) end
-                end
-            end
-        end
-        -- Items / ItemSlots / itemSlots / Buttons tables
-        for _,key in ipairs({'Items','ItemSlots','itemSlots','Buttons'}) do
-            if type(bankPanel[key])=='table' then
-                for _,btn in pairs(bankPanel[key]) do
-                    if type(btn)=='table' then processButton(btn) end
-                end
-            end
-        end
-        -- Child frames of bankPanel
-        if bankPanel.GetChildren then
-            for _,child in ipairs({bankPanel:GetChildren()}) do
-                if type(child)=='table' and (child.icon or child.Icon or child.GetItemLocation or child.GetBankTabID or child.GetBagAndSlot) then
-                    processButton(child)
-                end
-            end
-        end
-    end
-
-    -- Sweep extra bank frames (BankFrame, BankSlotsFrame)
-    local extraFrames={_G.BankFrame,bankSlotsFrame}
-    for _,frame in ipairs(extraFrames) do
-        if frame then
-            if type(frame.Items)=='table' then
-                for _,btn in pairs(frame.Items) do
-                    if type(btn)=='table' then processButton(btn) end
-                end
-            end
-            if frame.EnumerateValidItems then
-                local ok,iter,state,init=pcall(frame.EnumerateValidItems,frame)
-                if ok and type(iter)=='function' then
-                    pcall(function()
-                        for a,b in iter,state,init do
-                            local btn=(type(a)=='table' and a) or (type(b)=='table' and b)
-                            if btn then processButton(btn) end
-                        end
-                    end)
-                elseif ok and type(iter)=='table' then
-                    for _,btn in pairs(iter) do
-                        if type(btn)=='table' then processButton(btn) end
-                    end
-                end
-            end
-        end
-    end
-end
-function U.BagBadges()
-    if not U.BadgesEnabled() then return end
-    local get=C_Container and C_Container.GetContainerItemInfo
-    if not get and GetContainerItemInfo then get=GetContainerItemInfo end
-    local getItemID=C_Container and C_Container.GetContainerItemID
-    if U.HookBagContainers then pcall(U.HookBagContainers) end
-    local visited=0
-
-    for _,container in ipairs(U.BagContainers()) do
-        local containerShown=not container.IsShown or container:IsShown()
-        local buttons={}
-        if type(container.Items)=='table' then
-            local index=1
-            while index<=U.MAX_BAG_SLOTS do
-                local b=container.Items[index]
-                if b==nil then break end
-                buttons[#buttons+1]=b
-                index=index+1
-            end
-            if #buttons==0 then
-                for _,b in pairs(container.Items) do
-                    if type(b)=='table' then buttons[#buttons+1]=b end
-                end
-            end
-        else
-            local maxSlots=container.size or 36
-            local name=container.GetName and container:GetName()
-            for i=1,maxSlots do
-                local b=container['Item'..i] or (name and _G[name..'Item'..i])
-                if b then buttons[#buttons+1]=b end
-            end
-        end
-
-        for _,button in ipairs(buttons) do
-            if visited>=U.MAX_BAG_SLOTS then break end
-            visited=visited+1
+        for button in panel:EnumerateValidItems() do
+            count=count+1; if count>U.MAX_BAG_SLOTS then break end
             if type(button)=='table' then
-                local okBag,bagID=pcall(button.GetBagID,button)
-                local okSlot,slotID=pcall(button.GetID,button)
-                if (not okBag or not bagID or type(bagID)~='number') and button.GetBagAndSlot then
-                    local ok,b,s=pcall(button.GetBagAndSlot,button)
-                    if ok and type(b)=='number' and type(s)=='number' then bagID,slotID=b,s; okBag,okSlot=true,true end
-                end
-                if (not okBag or not bagID or type(bagID)~='number') then
-                    local parent=button.GetParent and button:GetParent()
-                    if parent and parent.GetID then
-                        local ok,b=pcall(parent.GetID,parent)
-                        if ok and type(b)=='number' then bagID=b; okBag=true end
-                    end
-                end
-                if (not okSlot or not slotID or type(slotID)~='number') and button.GetID then
-                    local ok,s=pcall(button.GetID,button)
-                    if ok and type(s)=='number' then slotID=s; okSlot=true end
-                end
-
-                local texture=button.icon or button.Icon or button.iconTexture or button.IconTexture
-                if not texture and button.GetName and _G[button:GetName()..'IconTexture'] then
-                    texture=_G[button:GetName()..'IconTexture']
-                end
-
-                if texture and okBag and okSlot and type(bagID)=='number' and type(slotID)=='number' then
-                    if containerShown and (not button.IsShown or button:IsShown()) then
-                        local itemID, itemQuality
-                        if get then
-                            local got,info=pcall(get,bagID,slotID)
-                            if got and type(info)=='table' then
-                                itemID=info.itemID
-                                itemQuality=info.quality
-                            elseif got and type(info)=='string' then
-                                local _,_,_,q=get(bagID,slotID)
-                                itemQuality=q
-                            end
-                        end
-                        if not itemID and getItemID then
-                            local ok,id=pcall(getItemID,bagID,slotID)
-                            if ok and type(id)=='number' and id>0 then itemID=id end
-                        end
-                        if not itemQuality and itemID and F.Catalog and F.Catalog.ItemQuality then
-                            itemQuality=F.Catalog.ItemQuality(itemID)
-                        end
-                        if itemQuality==0 then
-                            U.MaterialBadge(texture,nil)
-                        else
-                            U.MaterialBadge(texture,itemID and ('item:'..itemID) or nil)
-                        end
-                    else
-                        U.MaterialBadge(texture,nil)
-                    end
-                end
+                watchBankButton(button)
+                U.SlotBadge(button,bankButtonSlot(button))
+            end
+        end
+    end)
+end
+-- Secure post-hooks on the client's redraw methods. hooksecurefunc leaves the
+-- original untouched and runs our code after it, so Blizzard keeps its secure state.
+U.hookedContainers=setmetatable({},{__mode='k'})
+function U.HookBagContainers()
+    if not hooksecurefunc then return end
+    for _,container in ipairs(U.BagContainers()) do
+        if not U.hookedContainers[container] and type(container.UpdateItems)=='function' then
+            U.hookedContainers[container]=true
+            hooksecurefunc(container,'UpdateItems',function(self) U.RefreshContainer(self) end)
+        end
+    end
+    local panel=U.BankPanel()
+    if type(panel)=='table' and not U.bankPanelHooked then
+        for _,method in ipairs({'GenerateItemSlotsForSelectedTab','RefreshAllItemsForSelectedTab'}) do
+            if type(panel[method])=='function' then
+                U.bankPanelHooked=true
+                hooksecurefunc(panel,method,function() U.RefreshBankBadges() end)
             end
         end
     end
-    if U.BankBadges then pcall(U.BankBadges) end
+end
+-- Full refresh: settings toggle and the slash command. Bag and bank redraws keep the
+-- badges current on their own after this.
+function U.BagBadges()
+    U.HookBagContainers()
+    for _,container in ipairs(U.BagContainers()) do U.RefreshContainer(container) end
+    U.RefreshBankBadges()
 end
 function U.UpdateBadges()
     if not U.BadgesEnabled() then
-        if U.HideBankBadges then U.HideBankBadges() end
-        if U.allBadges then
-            for _,badge in ipairs(U.allBadges) do
-                badge:Hide()
-            end
-        end
-        if U.badgeLayer and U.badgeLayer.pool then
-            for _,badge in ipairs(U.badgeLayer.pool) do
-                badge:Hide()
-            end
-        end
-        if U.badgeLayer and U.badgeLayer.activeBadges then
-            U.badgeLayer.activeBadges={}
-        end
-    else
-        if U.BagBadges then pcall(U.BagBadges) end
-        if U.BankBadges then pcall(U.BankBadges) end
+        for _,badge in pairs(U.badges) do badge:Hide() end
+        return
     end
+    U.BagBadges()
+end
+function U.BadgeReport()
+    local hooked,shown=0,0
+    for _ in pairs(U.hookedContainers) do hooked=hooked+1 end
+    for _,badge in pairs(U.badges) do if badge:IsShown() then shown=shown+1 end end
+    F.Print('badges: enabled='..tostring(U.BadgesEnabled())..' / containers hooked='..hooked..
+        ' / bank hooked='..tostring(U.bankPanelHooked==true)..' / shown='..shown)
 end
 function U.ShowVisualTiles(entries,offset)
     U.visualTiles=U.visualTiles or {}
     for _,tile in ipairs(U.visualTiles) do
         tile:Hide()
-        if tile.icon and tile.icon.foreverNetBadge then
-            tile.icon.foreverNetBadge:Hide()
-            if U.badgeLayer and U.badgeLayer.activeBadges then
-                U.badgeLayer.activeBadges[tile.icon.foreverNetBadge]=nil
-            end
-        end
+        if tile.icon then U.HideBadge(tile.icon) end
     end
     local y=offset or 0
     for start=1,#entries,2 do
