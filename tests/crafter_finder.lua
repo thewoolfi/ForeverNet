@@ -1,4 +1,4 @@
-local F,P,U,C=ForeverNet,ForeverNet.ProfessionActions,ForeverNet.UI,ForeverNet.Catalog
+local F,P,U=ForeverNet,ForeverNet.ProfessionActions,ForeverNet.UI
 local infos={[101]={recipeID=101,name='Native potion',learned=true},[102]={recipeID=102,name='Unknown potion',learned=false},
     [103]={recipeID=103,name='Variable potion',learned=true},[104]={recipeID=104,name='No item',learned=false}}
 local selected,linked=101,false
@@ -34,7 +34,7 @@ local function peer(name,item,seen)
 end
 local alice=peer('Alice-Realm',1,clock-60)
 alice.recipes.two=recipe(1,'skill:197',1,'workshop')
-local bob=peer('Bob-Realm',1,clock-120)
+peer('Bob-Realm',1,clock-120)
 local zed=peer('Zed-Realm',1,clock-F.PEER_TTL-1)
 F.db.favorites.profiles['Zed-Realm']=true
 peer('Dust-Realm',1,clock-F.PEER_TTL-1)

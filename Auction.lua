@@ -28,7 +28,7 @@ function A.Search(item)
     if getInfo then ok,name=pcall(getInfo,id) end
     if not ok or type(name)~='string' or name=='' then return false,F.L('TRACK_LOADING') end
     A.Cancel()
-    if A.panel then A.panel:Hide() end
+    A.SetPanelShown(false)
     if bar.IsVisible and not bar:IsVisible() then return false,F.L('TRACK_OPEN_BUY_TAB') end
     box:SetText(name)
     if box.SetFocus then box:SetFocus() end
@@ -146,11 +146,14 @@ function A.Tick(elapsed)
         end
     end
 end
-local function text(parent,width,x,y,size)
-    local label=parent:CreateFontString(nil,'OVERLAY','GameFontHighlight')
+-- Everything on the auction house keeps the game's own look in every addon style:
+-- Blizzard fonts, buttons, tab and inset art. Only CJK text gets a CJK font.
+local function text(parent,width,x,y,fontObject)
+    local label=parent:CreateFontString(nil,'OVERLAY',fontObject or 'GameFontHighlight')
     label:SetPoint('TOPLEFT',x,y); label:SetWidth(width); label:SetJustifyH('LEFT'); label:SetWordWrap(true)
-    F.Theme.Text(label,false,size or 14); return label
+    F.Theme.NativeFont(label); return label
 end
+
 function A.Render()
     if not A.panel or not A.title then return end
     A.LayoutPanel()
@@ -163,21 +166,24 @@ function A.Render()
     A.closeButton:SetText(F.L('CLOSE'))
     A.progress:SetText((A.status and F.L(A.status) or '')..(A.total and ' '..string.format(F.L('MARKET_PROGRESS'),A.finished or 0,A.total,A.skipped or 0) or ''))
     local width=math.max(340,A.panel:GetWidth()>0 and A.panel:GetWidth() or 768)
-    A.title:SetWidth(width-28); A.title:SetHeight(0)
-    A.title:ClearAllPoints(); A.title:SetPoint('TOPLEFT',14,-12)
+    -- The window portrait overlaps the panel's top-left corner: the title starts after it.
+    A.title:SetWidth(width-14-A.TITLE_INDENT); A.title:SetHeight(0)
+    A.title:ClearAllPoints(); A.title:SetPoint('TOPLEFT',A.TITLE_INDENT,-12)
     A.description:SetWidth(width-28); A.description:SetHeight(0)
     A.description:ClearAllPoints(); A.description:SetPoint('TOPLEFT',14,-(12+A.title:GetStringHeight()+6))
     local y=12+A.title:GetStringHeight()+6+A.description:GetStringHeight()+10
-    local controlWidth=(width-52)/4
+    local controlWidth=(width-44)/3
     local height=0
-    for i,b in ipairs({A.scanButton,A.stopButton,A.marketButton,A.closeButton}) do
+    for i,b in ipairs({A.scanButton,A.stopButton,A.marketButton}) do
         b:ClearAllPoints(); b:SetPoint('TOPLEFT',14+(i-1)*(controlWidth+8),-y)
         height=math.max(height,F.Theme.FitButton(b,controlWidth))
     end
     y=y+height+10
-    A.progress:SetWidth(width-28); A.progress:SetHeight(0)
-    A.progress:ClearAllPoints(); A.progress:SetPoint('TOPLEFT',14,-y)
-    if A.progress:GetText()~='' then y=y+A.progress:GetStringHeight()+8 end
+    -- Bottom bar: the close button at the right, the scan progress on one line left of it.
+    local close=A.closeButton
+    close:SetSize(math.max(A.CLOSE_MIN_WIDTH,F.Theme.ButtonWidth(close)+20),22)
+    close:ClearAllPoints(); close:SetPoint('RIGHT',A.foot,'RIGHT',-4,0)
+    A.progress:ClearAllPoints(); A.progress:SetPoint('LEFT',A.foot,'LEFT',10,0); A.progress:SetPoint('RIGHT',close,'LEFT',-10,0)
     A.scroll:ClearAllPoints(); A.scroll:SetPoint('TOPLEFT',14,-y); A.scroll:SetPoint('BOTTOMRIGHT',-28,14)
     A.scrollChild:SetWidth(width-42); A.results:SetWidth(width-48)
     local plan=F.Queue.Build(); local items=F.Keys(plan.missing)
@@ -189,7 +195,7 @@ function A.Render()
         if not row then
             row=CreateFrame('Frame',nil,A.scrollChild)
             row.icon=row:CreateTexture(nil,'ARTWORK'); row.icon:SetSize(28,28); row.icon:SetPoint('TOPLEFT',0,-2)
-            row.text=text(row,680,38,0,14); A.resultRows[i]=row
+            row.text=text(row,680,38,0); A.resultRows[i]=row
         end
         row:ClearAllPoints(); row:SetPoint('TOPLEFT',0,-top); row:SetWidth(width-48)
         row.icon:SetTexture(F.Catalog.Icon(item)); row.text:SetWidth(width-86); row.text:SetHeight(0)
@@ -197,69 +203,288 @@ function A.Render()
         local price=F.UI.PriceText(item,plan.missing[item])
         row.text:SetText(F.Catalog.Safe(F.Catalog.ItemName(item)..' x'..plan.missing[item]..'\n'..price))
         F.Theme.BindItemTooltip(row,item,F.Catalog.ItemName(item),price)
-        local height=math.max(32,row.text:GetStringHeight()); row:SetHeight(height); row:Show(); top=top+height+10
+        local rowHeight=math.max(32,row.text:GetStringHeight()); row:SetHeight(rowHeight); row:Show(); top=top+rowHeight+10
     end
     A.results:SetText(F.L('MARKET_NO_TARGETS')); A.results:SetShown(#items==0)
     A.scrollChild:SetHeight(math.max(300,#items>0 and top+10 or A.results:GetStringHeight()+20))
 end
+-- Where the native content ends: 2 px above the money border, as the Sell and
+-- Auctions content do (Blizzard_AuctionHouseFrame.xml), which is also the top of
+-- MoneyFrameInset - 27 px above the window bottom in the client's layout. Stopping
+-- any higher leaves a strip of the native lists' bottom edges showing above the gold.
+function A.PanelBottom(frame)
+    local bottom=27
+    local border=frame.MoneyFrameBorder
+    if border then
+        local point,_,relative,_,y=border:GetPoint(1)
+        local fromBottom=type(point)=='string' and point:find('^BOTTOM') and (relative==nil or tostring(relative):find('^BOTTOM'))
+        bottom=(fromBottom and tonumber(y) or 6)+border:GetHeight()+2
+    end
+    local inset=frame.MoneyFrameInset
+    if inset then bottom=math.max(bottom,3+inset:GetHeight()) end
+    return bottom
+end
 function A.LayoutPanel()
     if not A.panel or not A.host then return end
     -- The panel lies over the native content, which stays in its current mode
-    -- underneath. It covers everything below the title bar and stops above the
-    -- native money strip (MoneyFrameInset ends 27px above the window bottom).
+    -- underneath. It covers everything below the title bar down to the money row.
     local frame=A.host
-    local bottom=math.max(36,frame.MoneyFrameInset and frame.MoneyFrameInset:GetHeight()+11 or 0,
-        frame.MoneyFrameBorder and frame.MoneyFrameBorder:GetHeight()+14 or 0)
-    A.panel:ClearAllPoints(); A.panel:SetPoint('TOPLEFT',6,-26); A.panel:SetPoint('BOTTOMRIGHT',-6,bottom)
+    A.panel:ClearAllPoints(); A.panel:SetPoint('TOPLEFT',6,-26); A.panel:SetPoint('BOTTOMRIGHT',-6,A.PanelBottom(frame))
+    -- The bottom bar fills the band right of the gold, level with the money inset:
+    -- some native views reach into it (an item's buyout/bid row) and would show there.
+    local foot=A.foot
+    if foot then
+        foot:ClearAllPoints(); foot:SetPoint('TOPRIGHT',A.panel,'BOTTOMRIGHT',0,0)
+        if frame.MoneyFrameInset then foot:SetPoint('BOTTOMLEFT',frame.MoneyFrameInset,'BOTTOMRIGHT',0,0)
+        else foot:SetPoint('BOTTOMLEFT',frame,'BOTTOMLEFT',A.MONEY_INSET_RIGHT,3) end
+    end
     A.panel:SetFrameLevel(frame:GetFrameLevel()+40)
 end
--- Our button sits after the last native tab. It is not one of the window's tabs:
--- tab templates add themselves to the window's Tabs list, and SetDisplayMode walks
--- every entry of AuctionHouseFrameDisplayMode. An addon entry in either taints the
--- auction house, and through it every window shown after it (the bank included).
+-- Our tab sits after the last native tab and looks like one, but it is not one of
+-- the window's tabs: tab templates add themselves to their parent's Tabs list, and
+-- SetDisplayMode walks every entry of AuctionHouseFrameDisplayMode. An addon entry in
+-- either taints the auction house, and through it every window shown after it (the
+-- bank included). So the tab's parent is our own holder frame: the template's
+-- parentArray fills holder.Tabs, the window's list stays as the client built it, and
+-- selection is drawn by our own code (no PanelTemplates_* calls).
+A.TITLE_INDENT=58
+A.TAB_PADDING,A.TAB_MIN_WIDTH=20,70
+-- A short label: the row of tabs has room for few (ForeverTrading's is "FT"); the
+-- whole name is in the tab's tooltip and in the window title while it is chosen.
+A.TAB_LABEL='FN'
+A.HOLDER_CHILDREN=12 -- Small frames in the window are looked into for tabs (holders).
+-- Other addons may add their auction tabs later (ForeverTrading waits 0.4 s after
+-- the window opens), so the anchor is re-checked while the window is open.
+A.TAB_RECHECK=0.25
+A.INSET_BACKGROUND='Interface\\FrameGeneral\\UI-Background-Marble'
+-- The auction window's own background (PortraitFrameTexturedBaseTemplate), used for
+-- the bottom bar so it reads as the window itself, like the native bottom-right actions.
+A.FRAME_BACKGROUND='Interface\\FrameGeneral\\UI-Background-Rock'
+A.MONEY_INSET_RIGHT=167 -- MoneyFrameInset's right edge, if the client has no such inset.
+A.CLOSE_MIN_WIDTH=100
+function A.SizeTab()
+    local tab=A.tab
+    if not tab then return end
+    local label=tab:GetFontString()
+    if label then label:SetWidth(0) end
+    local sides=(tab.Left and tab.Left:GetWidth() or 0)+(tab.Right and tab.Right:GetWidth() or 0)
+    local width=(label and label:GetUnboundedStringWidth() or 70)+20+A.TAB_PADDING
+    tab:SetWidth(math.max(width,sides,A.TAB_MIN_WIDTH))
+end
+-- Draws a tab selected or not exactly as the client's PanelTemplates_SelectTab and
+-- PanelTemplates_DeselectTab do, but with widget calls only: no client tab function
+-- runs from here and no field of any tab is written. A selected tab is disabled, as
+-- in the client: it neither glows nor reacts until another tab is chosen.
+function A.DrawTab(tab,selected)
+    if not tab then return end
+    for _,key in ipairs({'Left','Middle','Right'}) do
+        if tab[key] then tab[key]:SetShown(not selected) end
+        if tab[key..'Active'] then tab[key..'Active']:SetShown(selected) end
+    end
+    local label=tab.Text or (tab.GetFontString and tab:GetFontString())
+    if label then
+        local x=selected and (tab.selectedTextX or 0) or (tab.deselectedTextX or 0)
+        local y=selected and (tab.selectedTextY or -3) or (tab.deselectedTextY or 2)
+        label:SetPoint('CENTER',tab,'CENTER',x,y)
+    end
+    if selected then
+        if GameFontHighlightSmall and tab.SetDisabledFontObject then tab:SetDisabledFontObject(GameFontHighlightSmall) end
+        if tab.Disable then tab:Disable() end
+    elseif tab.Enable then tab:Enable() end
+end
+function A.SetTabSelected(selected) A.DrawTab(A.tab,selected) end
+-- Switching to our tab looks like a native switch without driving the window: the
+-- window's selected tab is drawn deselected and becomes clickable (a click on it
+-- switches back through the client's own code), and the title reads ForeverNet.
+-- Widget calls only; the client re-derives both on its next display-mode change,
+-- and closing our panel any other way draws its own selection back.
+A.WINDOW_TITLE='ForeverNet'
+function A.TitleText(frame)
+    local container=frame and frame.TitleContainer
+    local title=container and container.TitleText
+    if title and title.GetText and title.SetText then return title end
+end
+function A.CoverNativeSelection()
+    local frame=A.host
+    if not frame then return end
+    if type(frame.Tabs)=='table' then
+        for _,native in ipairs(frame.Tabs) do
+            if native~=A.tab and native.LeftActive and native.LeftActive:IsShown() then A.DrawTab(native,false) end
+        end
+    end
+    local title=A.TitleText(frame)
+    if title then
+        local current=title:GetText()
+        if current~=A.WINDOW_TITLE then A.nativeTitle=current end
+        title:SetText(A.WINDOW_TITLE)
+    end
+end
+function A.RestoreNativeSelection()
+    local frame=A.host
+    if not frame then return end
+    local index=frame.selectedTab
+    local native=type(index)=='number' and type(frame.Tabs)=='table' and frame.Tabs[index]
+    -- After a native tab click the client has drawn it already; only ours is undone.
+    if native and native~=A.tab and native.LeftActive and not native.LeftActive:IsShown() then A.DrawTab(native,true) end
+    local title=A.TitleText(frame)
+    if title and A.nativeTitle and title:GetText()==A.WINDOW_TITLE then title:SetText(A.nativeTitle) end
+    A.nativeTitle=nil
+end
+-- Tabs other addons put in the row but keep in lists of their own, as ours is (a tab
+-- template joins its parent's Tabs list; the window's own list must stay untouched):
+-- ForeverTrading's tab in its holder, LibAHTab's tabs (TradeSkillMaster, Auctionator)
+-- in its root frame. They are found as visible frames with the game's tab art among
+-- the window's children or the children of a small holder in it, anchored - directly
+-- or through their holder - to a native tab. Read only: GetChildren, GetPoint and
+-- IsVisible; nothing of theirs is called or written.
+local function frameChildren(frame)
+    local ok,list=pcall(function() return {frame:GetChildren()} end)
+    return ok and list or {}
+end
+local function anchorTargets(frame)
+    local list={}
+    local ok,count=pcall(frame.GetNumPoints,frame)
+    if not ok or type(count)~='number' then return list end
+    for i=1,math.min(count,8) do
+        local okPoint,_,relative=pcall(frame.GetPoint,frame,i)
+        if okPoint and type(relative)=='table' then list[#list+1]=relative end
+    end
+    return list
+end
+local function dependsOn(frame,targets,depth)
+    if depth>12 then return false end
+    for _,relative in ipairs(anchorTargets(frame)) do
+        if targets[relative] or dependsOn(relative,targets,depth+1) then return true end
+    end
+    return false
+end
+local function tabArt(frame)
+    return frame.GetObjectType and frame:GetObjectType()=='Button' and frame.Left~=nil and frame.Right~=nil and frame.LeftActive~=nil
+end
+local function rightEdge(frame)
+    local ok,right=pcall(frame.GetRight,frame)
+    if ok and type(right)=='number' and not (issecretvalue and issecretvalue(right)) then return right end
+    return -math.huge
+end
+function A.AddonTabs()
+    local frame,found=A.host,{}
+    if not frame then return found end
+    local natives,mine={},{}
+    for _,native in ipairs(type(frame.Tabs)=='table' and frame.Tabs or {}) do natives[native]=true end
+    for _,own in ipairs({A.tab,A.holder,A.panel}) do mine[own]=true end
+    local function consider(candidate)
+        if natives[candidate] or mine[candidate] then return end
+        local ok,usable=pcall(function()
+            return tabArt(candidate) and candidate:IsVisible() and dependsOn(candidate,natives,0)
+                -- One anchored after ours is after us: anchoring to it would make a loop.
+                and not dependsOn(candidate,{[A.tab]=true},0)
+        end)
+        if ok and usable then found[#found+1]=candidate end
+    end
+    for _,child in ipairs(frameChildren(frame)) do
+        if not mine[child] then
+            consider(child)
+            local ok,count=pcall(child.GetNumChildren,child)
+            if ok and type(count)=='number' and count>0 and count<=A.HOLDER_CHILDREN then
+                for _,grandchild in ipairs(frameChildren(child)) do consider(grandchild) end
+            end
+        end
+    end
+    return found
+end
+-- The last addon tab in the row: one no other found tab is anchored after (with
+-- several such, the one reaching furthest right).
+function A.LastAddonTab()
+    local found=A.AddonTabs()
+    local best,bestRight
+    for _,candidate in ipairs(found) do
+        local last=true
+        for _,other in ipairs(found) do
+            if other~=candidate and dependsOn(other,{[candidate]=true},0) then last=false; break end
+        end
+        local right=rightEdge(candidate)
+        if last and (not best or right>bestRight) then best,bestRight=candidate,right end
+    end
+    return best
+end
+function A.TabAnchor()
+    local frame,last=A.host,nil
+    if frame and type(frame.Tabs)=='table' then
+        for _,native in ipairs(frame.Tabs) do
+            if native~=A.tab and native.IsShown and native:IsShown() then last=native end
+        end
+    end
+    return A.LastAddonTab() or last
+end
 function A.PositionTab()
     local frame,tab=A.host,A.tab
     if not frame or not tab then return end
-    local last
-    if type(frame.Tabs)=='table' then
-        for _,native in ipairs(frame.Tabs) do
-            if native~=tab and native.IsShown and native:IsShown() then last=native end
-        end
-    end
+    local last=A.TabAnchor()
+    A.tabAnchor=last or false
     tab:ClearAllPoints()
-    if last then tab:SetPoint('LEFT',last,'RIGHT',4,0)
-    else tab:SetPoint('TOPLEFT',frame,'BOTTOMLEFT',12,2) end
-    tab:SetText('ForeverNet')
-    F.Theme.FitButton(tab,math.max(96,(tab:GetFontString() and tab:GetFontString():GetUnboundedStringWidth() or 70)+28))
+    if last then tab:SetPoint('TOPLEFT',last,'TOPRIGHT',3,0)
+    else tab:SetPoint('TOPLEFT',frame,'BOTTOMLEFT',20,2) end
+    tab:SetText(A.TAB_LABEL)
+    A.SetTabSelected(A.panel and A.panel:IsShown() or false); A.SizeTab()
 end
 function A.SetPanelShown(shown)
     if not A.panel then return end
     if shown then A.panel:Show() else A.panel:Hide() end
-    if A.tab and A.tab.LockHighlight then
-        if shown then A.tab:LockHighlight() else A.tab:UnlockHighlight() end
-    end
+    A.SetTabSelected(shown and true or false)
+    if shown then A.CoverNativeSelection() else A.RestoreNativeSelection() end
+end
+-- The inset look of Blizzard windows, drawn on the panel itself. Not the
+-- InsetFrameTemplate: it uses its parent's frame level, which would put the panel
+-- in the same layer as the auction house content instead of over it.
+function A.SkinPanel(panel)
+    local background=panel:CreateTexture(nil,'BACKGROUND',nil,-5)
+    background:SetTexture(A.INSET_BACKGROUND,'REPEAT','REPEAT')
+    if background.SetHorizTile then background:SetHorizTile(true); background:SetVertTile(true) end
+    background:SetAllPoints(); panel.Bg=background
+    -- The client's own layout util lays the border pieces out as textures of the
+    -- panel; it touches nothing but the panel. Without it the panel stays borderless.
+    local layout=NineSliceUtil and NineSliceUtil.GetLayout and NineSliceUtil.GetLayout('InsetFrameTemplate')
+    if layout then pcall(NineSliceUtil.ApplyLayout,panel,layout) end
 end
 function A.Attach()
     local frame=AuctionHouseFrame
     if A.panel or not frame then return end
-    local panel=CreateFrame('Frame',nil,frame,'BackdropTemplate')
-    F.Theme.Skin(panel,true); panel:EnableMouse(true)
+    local panel=CreateFrame('Frame',nil,frame)
+    A.SkinPanel(panel); panel:EnableMouse(true)
     if panel.EnableMouseWheel then panel:EnableMouseWheel(true) end
     panel:Hide()
     A.panel,A.host=panel,frame; A.LayoutPanel()
-    local tab=CreateFrame('Button',nil,frame,'UIPanelButtonTemplate')
-    tab:SetSize(110,26); F.Theme.Button(tab)
-    tab:SetScript('OnClick',function() A.SetPanelShown(not A.panel:IsShown()) end)
-    A.tab=tab; A.PositionTab()
+    local holder=CreateFrame('Frame',nil,frame)
+    holder:SetAllPoints(frame)
+    holder.tabPadding,holder.minTabWidth=A.TAB_PADDING,A.TAB_MIN_WIDTH -- Read by the template's own resize.
+    local tab=CreateFrame('Button',nil,holder,'PanelTabButtonTemplate')
+    tab:SetScript('OnClick',function()
+        if A.panel:IsShown() then return end -- Selected: like a native tab, nothing to do.
+        if PlaySound and SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB then PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB) end
+        A.SetPanelShown(true)
+    end)
+    -- The short label's whole name and what the tab is for, in our own tooltip frame.
+    tab:HookScript('OnEnter',function(self) F.Theme.ShowTooltip(self,A.WINDOW_TITLE,F.L('MARKET_SCAN_HELP')) end)
+    tab:HookScript('OnLeave',function() F.Theme.HideTooltip() end)
+    A.holder,A.tab=holder,tab; A.PositionTab()
+    -- The holder is shown only with the auction house, so this costs nothing elsewhere.
+    local elapsedSinceCheck=0
+    holder:SetScript('OnUpdate',function(_,elapsed)
+        elapsedSinceCheck=elapsedSinceCheck+(elapsed or 0)
+        if elapsedSinceCheck<A.TAB_RECHECK then return end
+        elapsedSinceCheck=0
+        if (A.TabAnchor() or false)~=A.tabAnchor then A.PositionTab() end
+    end)
     -- A native tab click shows that tab's content; our panel steps aside. This is a
     -- secure post-hook: the native method runs unchanged and first.
     if hooksecurefunc and type(frame.SetDisplayMode)=='function' then
         hooksecurefunc(frame,'SetDisplayMode',function() A.SetPanelShown(false) end)
     end
-    A.title=text(panel,730,14,-12,16)
-    A.description=text(panel,730,14,-36,14)
+    A.title=text(panel,700,A.TITLE_INDENT,-12,'GameFontNormalLarge')
+    A.description=text(panel,730,14,-36)
     local function control(x,width,action)
-        local b=CreateFrame('Button',nil,panel,'UIPanelButtonTemplate'); b:SetPoint('TOPLEFT',x,-70); b:SetSize(width,24); F.Theme.Button(b); b:SetScript('OnClick',action); return b
+        local b=CreateFrame('Button',nil,panel,'UIPanelButtonTemplate'); b:SetPoint('TOPLEFT',x,-70); b:SetSize(width,24)
+        F.Theme.NativeButtonFonts(b); b:SetScript('OnClick',action); return b
     end
     A.scanButton=control(14,270,function()
         local items=F.Keys(F.Queue.Build().missing)
@@ -268,15 +493,27 @@ function A.Attach()
             for item in pairs(F.db.favorites.market) do favorites[item]=true end
             items=F.Keys(favorites)
         end
-        local ok,why=A.Scan(items); if why then F.Print(why) end
+        local _,why=A.Scan(items); if why then F.Print(why) end
     end)
     A.stopButton=control(296,160,function() A.Cancel() end)
     A.marketButton=control(468,270,function() F.UI.Navigate('market') end)
-    A.closeButton=control(14,120,function() A.SetPanelShown(false) end)
-    A.progress=text(panel,728,14,-102,12)
-    local scroll=F.Theme.ScrollFrame(panel); A.scroll=scroll; scroll:SetPoint('TOPLEFT',14,-140); scroll:SetPoint('BOTTOMRIGHT',-28,14)
+    -- Bottom bar right of the gold: the window's own background, opaque and taking the
+    -- mouse, so nothing of the native view under the panel shows or reacts there.
+    local foot=CreateFrame('Frame',nil,panel); A.foot=foot
+    local footBackground=foot:CreateTexture(nil,'BACKGROUND',nil,-6)
+    footBackground:SetTexture(A.FRAME_BACKGROUND,'REPEAT','REPEAT')
+    if footBackground.SetHorizTile then footBackground:SetHorizTile(true); footBackground:SetVertTile(true) end
+    footBackground:SetAllPoints(); foot.Bg=footBackground; foot:EnableMouse(true)
+    A.closeButton=CreateFrame('Button',nil,foot,'UIPanelButtonTemplate'); F.Theme.NativeButtonFonts(A.closeButton)
+    A.closeButton:SetScript('OnClick',function() A.SetPanelShown(false) end)
+    A.progress=text(foot,400,10,0,'GameFontHighlightSmall'); A.progress:SetWordWrap(false)
+    local scroll=CreateFrame('ScrollFrame',nil,panel); A.scroll=scroll
+    scroll:EnableMouseWheel(true); scroll:SetPoint('TOPLEFT',14,-140); scroll:SetPoint('BOTTOMRIGHT',-28,14)
+    local bar=CreateFrame('EventFrame',nil,panel,'MinimalScrollBar')
+    bar:SetPoint('TOPLEFT',scroll,'TOPRIGHT',10,0); bar:SetPoint('BOTTOMLEFT',scroll,'BOTTOMRIGHT',10,0)
+    ScrollUtil.InitScrollFrameWithScrollBar(scroll,bar); scroll.ScrollBar=bar
     A.scrollChild=CreateFrame('Frame',nil,scroll); A.scrollChild:SetSize(700,300); scroll:SetScrollChild(A.scrollChild)
-    A.results=text(A.scrollChild,694,0,0,14)
+    A.results=text(A.scrollChild,694,0,0)
     panel:SetScript('OnShow',function() A.Render() end)
     panel:SetScript('OnSizeChanged',function() A.Render() end)
     panel:SetScript('OnHide',function() if A.running then A.Cancel() end end)

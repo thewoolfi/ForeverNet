@@ -124,7 +124,7 @@ assert(sortQuality[5].itemID == 9901 and sortQuality[5].quality == 1, 'In qualit
 
 mockItems[1][3] = nil
 F.db.settings.lootMaxQuality = 0
-F.db.settings.lootSortMode = 'price' 
+F.db.settings.lootSortMode = 'price'
 
 -- 6. UI & Discard Action
 L.EnsureUI()

@@ -37,7 +37,7 @@ function F.Codec.Decode(s)
             local v = s:sub(pos, pos + len - 1); pos = pos + len; return v
         end
         assert(tag == 'm', 'tag'); local n, out = number(), {}; assert(n <= 2000, 'table')
-        for i = 1, n do
+        for _ = 1, n do
             local key = decode(depth + 1); assert(type(key) == 'string' and out[key] == nil, 'key')
             out[key] = decode(depth + 1)
         end

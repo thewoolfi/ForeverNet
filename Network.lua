@@ -38,6 +38,7 @@ function N.Channel()
     if IsInGuild and IsInGuild() then return 'GUILD' end
 end
 function N.ChannelAvailable(channel)
+    if channel=='WHISPER' then return true end
     local home=homeCategory()
     if channel=='GUILD' then return IsInGuild and IsInGuild() end
     if channel=='RAID' then return IsInRaid and IsInRaid(home) end
@@ -53,6 +54,7 @@ function N.Diagnostics()
     lines[#lines+1]='Throttled = '..tostring(N.throttled==true)..' / Send interval = '..(N.sendInterval or .25)..'s / Throttle results = '..(N.stats.throttles or 0)
     lines[#lines+1]='Lockdown results = '..(N.stats.lockdowns or 0)..' / Transfer restarts = '..(N.stats.restarts or 0)
     lines[#lines+1]='Addon comms restricted by the client = '..tostring(N.Restricted())
+    if F.TradeLinks then lines[#lines+1]=F.TradeLinks.Diagnostics() end
     lines[#lines+1]='Last accepted message = '..(N.lastSuccessAt and math.max(0,F.Now()-N.lastSuccessAt)..'s ago' or 'none')
     for _,key in ipairs({'AreOutgoingAddonChatMessagesRestricted','InChatMessagingLockdown'}) do
         local fn=C_ChatInfo and C_ChatInfo[key]
@@ -86,7 +88,7 @@ local function refreshTransfer(msg,now)
     N.serial=N.serial+1
     local token,queue=now..'.'..N.serial,{}
     for i,part in ipairs(transfer.parts) do
-        queue[#queue+1]={channel=msg.channel,urgent=msg.urgent,kind=msg.kind,profileRev=msg.profileRev,
+        queue[#queue+1]={channel=msg.channel,target=msg.target,urgent=msg.urgent,kind=msg.kind,profileRev=msg.profileRev,
             transfer=transfer,text='1|'..token..'|'..i..'|'..#transfer.parts..'|'..part}
     end
     for _,pending in ipairs(N.queue) do if pending.transfer~=transfer then queue[#queue+1]=pending end end
@@ -94,7 +96,7 @@ local function refreshTransfer(msg,now)
     N.queue=queue; N.stats.restarts=(N.stats.restarts or 0)+1
     return queue[1]
 end
-function N.Send(kind,value,channel)
+function N.Send(kind,value,channel,target)
     if not F.db.settings.sharing then return false,F.L('Обмен выключен: /fn share on') end
     if not N.available then return false,F.L('API обмена недоступен.') end
     channel=channel or N.Channel()
@@ -110,7 +112,7 @@ function N.Send(kind,value,channel)
     if #N.queue+total>1000 then return false,F.L('Очередь заполнена; повторите позже.') end
     N.serial=N.serial+1
     local token=F.Now()..'.'..N.serial
-    local urgent=kind=='REQUEST' or kind=='OFFER' or kind=='HELLO'
+    local urgent=kind=='REQUEST' or kind=='OFFER' or kind=='HELLO' or kind=='TRADE_ASK' or kind=='TRADE'
     local position=1
     if urgent then
         while N.queue[position] and N.queue[position].urgent do position=position+1 end
@@ -118,11 +120,20 @@ function N.Send(kind,value,channel)
     local transfer={parts={},payload=(kind=='HELLO' or kind=='REQUEST') and payload or nil}
     for i=1,total do transfer.parts[i]=payload:sub((i-1)*200+1,i*200) end
     for i=1,total do
-        local msg={channel=channel,urgent=urgent,kind=kind,profileRev=kind=='PROFILE' and value.rev or nil,
+        local msg={channel=channel,target=target,urgent=urgent,kind=kind,profileRev=kind=='PROFILE' and value.rev or nil,
             transfer=transfer,text='1|'..token..'|'..i..'|'..total..'|'..transfer.parts[i]}
         if urgent then table.insert(N.queue,position,msg); position=position+1 else N.queue[#N.queue+1]=msg end
     end
     return true
+end
+-- Addon whispers carry only the profession-link request and its answer (TradeLinks):
+-- one player asks the linker directly when the game cannot open a linked profession.
+N.WHISPER_KINDS={TRADE_ASK=true,TRADE=true}
+function N.Whisper(kind,value,target)
+    if not N.WHISPER_KINDS[kind] or type(target)~='string' or target=='' or #target>100 or target:find('[%s|:]') then
+        return false,F.L('API обмена недоступен.')
+    end
+    return N.Send(kind,value,'WHISPER',target)
 end
 function N.Publish(channel)
     channel=channel or N.Channel()
@@ -135,6 +146,8 @@ function N.Publish(channel)
         end
     end
     local profile=F.Copy(F.localProfile); profile.addonVersion=F.version; profile.characterName=F.me
+    -- Lets a profession link in chat (it carries the GUID) find this profile.
+    profile.guid=F.TradeLinks and F.TradeLinks.PlayerGUID() or nil
     local ok,why=N.Send('PROFILE',profile,channel)
     if ok then
         N.pendingPublish=nil
@@ -295,7 +308,7 @@ function N.Tick(elapsed)
     -- are not a gate for addon comms; the SendAddonMessage result decides, as in
     -- ChatThrottleLib. Only the documented Chat restriction above holds the queue.
     msg=refreshTransfer(msg,now)
-    local ok,result=pcall(send,N.prefix,msg.text,msg.channel)
+    local ok,result=pcall(send,N.prefix,msg.text,msg.channel,msg.target)
     N.lastSendResult=ok and result or 'API exception'
     if ok and sendAccepted(result) then
         local wasPaused=N.paused or N.throttled
@@ -332,7 +345,7 @@ end
 
 function N.Receive(prefix, text, channel, sender)
     if prefix ~= N.prefix or not F.db.settings.sharing or type(text) ~= 'string' or #text > 250 then return end
-    if channel ~= 'GUILD' and channel ~= 'PARTY' and channel ~= 'RAID' then return end
+    if channel ~= 'GUILD' and channel ~= 'PARTY' and channel ~= 'RAID' and channel ~= 'WHISPER' then return end
     if type(sender)~='string' or sender=='' then return end
     N.stats.received=N.stats.received+1
     local transportSender=sender -- Stable across surname alias discovery mid-transfer.
@@ -362,6 +375,12 @@ function N.Receive(prefix, text, channel, sender)
     N.buffers[key] = nil
     local message = F.Codec.Decode(table.concat(buffer.chunks))
     if type(message) ~= 'table' then return end
+    if channel == 'WHISPER' then
+        -- A whisper is a direct request or answer about a linked profession, never
+        -- profile, request or version traffic of the guild/group channel.
+        if N.WHISPER_KINDS[message.kind] and F.TradeLinks then F.TradeLinks.Receive(message.kind,message.data,sender,transportSender) end
+        return
+    end
     if message.kind == 'PROFILE' and F.ValidProfile(message.data) then
         sender=F.ResolveSender(sender,message.data.characterName) or sender
         F.Updates.Observe(message.data.addonVersion,sender)

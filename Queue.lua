@@ -162,7 +162,7 @@ function Q.RemoveOwned()
         if plan.goalStates[i].stock<goal.quantity then incomplete[goal.item]=true end
     end
     local goals,removed={},0
-    for i,goal in ipairs(Q.data.goals) do
+    for _,goal in ipairs(Q.data.goals) do
         -- Keep repeated targets together: successive clicks cannot reuse the same
         -- finished stock to clear the remainder of a partially covered item group.
         if goal.mode~='stock' and not incomplete[goal.item] then removed=removed+1 else goals[#goals+1]=F.Copy(goal) end

@@ -228,7 +228,6 @@ local function applyWindow(frame,record)
         if frame.CloseButton.flatText then frame.CloseButton.flatText:SetTextColor(1,1,1,1) end
         T.Color(title,'text')
 
-        local U = F.UI
         if U and frame == U.frame and U.footerBar then
             U.footerBar:Hide()
             if U.commands then

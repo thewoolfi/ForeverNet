@@ -226,6 +226,8 @@ print('PASS Forever name/surname identity: self aliases, saved profile/bank migr
 from forever_transport import run_forever_transport_tests
 run_forever_transport_tests(client)
 run_forever_transport_tests(client,guild=True)
+from trade_link_transport import run_trade_link_transport_tests
+run_trade_link_transport_tests(client)
 profile=client('ProfileTest')
 profile.execute((ROOT/'tests/network_profile.lua').read_text(encoding='utf-8'))
 print('PASS network profiles: profession groups, collapsible headers, measured cards, Blueprint styling, pinned crafter, empty profiles and all locales')
@@ -303,7 +305,7 @@ market_reload.execute("assert(ForeverNet.Market.Quote('item:2318',8).minimum==11
 print('PASS market prices/history: depth, whole-lot optimization, unavailable prices, overflow, stale/partial flags, daily retention, gap rendering, scope isolation and fresh-runtime reload')
 auction_client=client('AuctionTest')
 auction_client.execute((ROOT/'tests/auction.lua').read_text(encoding='utf-8'))
-print('PASS auction integration: own button after native tabs (no Tabs/display-mode entries), overlay panel hidden by native tab clicks, readiness, pagination, own auctions, bid-only/variant exclusion, cancellations, external-search coexistence and bounded retries')
+print('PASS auction integration: native-look tab in the native tab row via our own holder (no Tabs/display-mode entries), native panel/buttons/fonts in every style, panel down to the money row with a bottom bar right of the gold, market-page scan without display-mode calls, native-looking tab switch (window tab drawn deselected and clickable, title, restored on close) by widget calls only, overlay panel hidden by native tab clicks, readiness, pagination, own auctions, bid-only/variant exclusion, cancellations, external-search coexistence and bounded retries')
 slow=client('SlowTransportTest')
 slow.execute((ROOT/'tests/slow_transport.lua').read_text(encoding='utf-8'))
 print('PASS slow profile reassembly: continuing transfers survive over 150 seconds; duplicates do not refresh idle expiry')
@@ -376,7 +378,7 @@ print('PASS larger Russian buttons: measured 18px state fonts, header/pane/filte
 version=client('VersionTest')
 version.execute((ROOT/'tests/version_channel.lua').read_text(encoding='utf-8'))
 version_reload=client('VersionTest',setup='ForeverNetDB='+saved_literal(version.globals().ForeverNetDB))
-version_reload.execute("ForeverNet.Updates.Login(); assert(ForeverNet.Updates.latest=='1.3.3' and ForeverNet.Updates.cached and chatMessages[#chatMessages]:find('1.3.3',1,true))")
+version_reload.execute("ForeverNet.Updates.Login(); assert(ForeverNet.Updates.latest=='1.3.4' and ForeverNet.Updates.cached and chatMessages[#chatMessages]:find('1.3.4',1,true))")
 print('PASS built-in version checks: no external helper, sharing-independent metadata, guild/home/instance scopes, malformed/self guards, coalesced replies, bounded throttled retries, no chat spam, mute/cache/upgraded cleanup and fresh-runtime reminders')
 item_tooltips=client('ItemTooltipTest')
 item_tooltips.execute((ROOT/'tests/item_tooltips.lua').read_text(encoding='utf-8'))
@@ -393,4 +395,22 @@ print('PASS crafting-material badge and bank list: reagent detection and reagent
 loot_advisor=client('LootAdvisorTest')
 loot_advisor.execute((ROOT/'tests/loot_advisor.lua').read_text(encoding='utf-8'))
 print('PASS loot discard advisor: full bags detection, junk-first sorting, price ranking, blacklist, 1-click delete and settings')
+trade_links=client('TradeLinkTest')
+trade_links.execute((ROOT/'tests/trade_links.lua').read_text(encoding='utf-8'))
+print('PASS profession links the game cannot open (Forever layers): field-shape parsing, base/expansion skill keys, chat-frame click event, game window first, network profile by GUID/name with that profession expanded, ignored own/modified/secret clicks, share-off/no-target/restricted explanations, one whisper request with stall-aware timeout, answers only for asked profession from a requested player, linked-profile marking/merge/expiry, answer policy (linked within the hour or guild/group), cooldown and budget, whisper-only kinds and GUID in published profiles')
+# Taint guard (TROUBLESHOOTING.md, section 11): addon code never drives the native
+# auction window's display modes or tabs, nor opens Blizzard settings categories.
+import re
+FORBIDDEN = [(re.compile(r'[:.]SetDisplayMode\s*\('), 'native SetDisplayMode call'),
+    (re.compile(r'\bAuctionHouseFrameDisplayMode\b'), 'AuctionHouseFrameDisplayMode access'),
+    (re.compile(r'\bPanelTemplates_\w+\s*\('), 'PanelTemplates_* call'),
+    (re.compile(r'\bSettings\.OpenToCategory\b'), 'Settings.OpenToCategory call')]
+for line in (ROOT / 'ForeverNet.toc').read_text(encoding='utf-8-sig').splitlines():
+    if not line.endswith('.lua'):
+        continue
+    for number, code in enumerate((ROOT / line).read_text(encoding='utf-8').splitlines(), 1):
+        code = re.sub(r'--.*$', '', re.sub(r"'[^']*'|\"[^\"]*\"", "''", code))
+        for pattern, what in FORBIDDEN:
+            assert not pattern.search(code), f'{line}:{number}: {what} taints Blizzard windows'
+print('PASS taint guard: no native auction display-mode/tab calls or settings-category opens in addon code')
 print('All Lua 5.1 checks passed. Client rendering still requires an in-game check.')

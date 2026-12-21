@@ -6,7 +6,6 @@ U.Status(); S.Open(); V.Open(); T.Toggle(true)
 assert(S.frame:GetHeight()==600 and S.scroll.ScrollBar.template=='MinimalScrollBar')
 assert(U.frame.clamped and S.frame.clamped and V.frame.clamped)
 local normal=GameFontNormal:GetFont()
-local measurements={}
 for _,locale in ipairs(F.LocaleOrder) do
     F.db.settings.locale=locale; U.Status(); S.Refresh(); V.Refresh(); T.Render()
     local prior=0
@@ -53,7 +52,6 @@ for _,locale in ipairs(F.LocaleOrder) do
     assert(U.details.points.BOTTOMRIGHT[3]>=U.crafter:GetHeight()+20)
     U.Show('')
     local y=U.ShowSourceRows({{item='item:10',title='Material',text='Have: 1 / Need: 2'}})
-    measurements[locale]=y
     assert(y<=76) -- Previously 102 px for the same one-line material card.
     assert(U.sourceRows[1].detail.point[2]>=42)
     local shortHeight=U.sourceRows[1]:GetHeight()

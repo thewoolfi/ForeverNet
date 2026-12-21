@@ -77,7 +77,7 @@ Q.LoadSet('Supplies',false)
 local calls={}
 C_Item.GetItemCount=function(id) calls[id]=(calls[id] or 0)+1; return bags[id] or 0 end
 Q.Build()
-for _,count in pairs(calls) do assert(count==1) end -- One consistent bag survey for shared recipe items.
+for _,n in pairs(calls) do assert(n==1) end -- One consistent bag survey for shared recipe items.
 Q.data.goals[1].recipeID='vanished'; assert(Q.Build().missingReasons['item:1']=='unknown')
 Q.data.goals[1].recipeID='a'
 -- Saved data validation and character isolation.

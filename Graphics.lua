@@ -513,7 +513,7 @@ function U.RenderPlan()
         rows[#rows+1]={key='get/'..id,visual=true,item=id,title=C.ItemName(id)..' x'..p.missing[id],tone='missing',
             text=U.ShortPrice(id,p.missing[id])..
                 ((reason=='camp' or reason=='source' or reason=='cycle' or reason=='limit') and '\n'..F.L('MISSING_REASON_'..reason) or ''),hint=hint,actions=actions}
-        if m then U.AddRecipeOptions(rows,id,m) end
+        if m then U.AddRecipeOptions(rows,id) end
     end
     if #p.steps>0 then rows[#rows+1]={section=true,title=F.L('VIS_MAKE')} end
     local nextCraft=U.NextCraft(p)
@@ -528,7 +528,7 @@ function U.RenderPlan()
         for _,station in ipairs(F.Keys(step.stations)) do hint=hint..'\n'..F.L('CAMP')..station..': '..who(step.stations[station]) end
         rows[#rows+1]={key='make/'..i,visual=true,item=id,title=i..'. '..C.ItemName(id,step.name)..' x'..step.quantity,
             text=who(step.owner)..(i==nextCraft and '  /  '..F.L('VIS_READY') or ''),tone=i==nextCraft and 'good' or nil,reagents=step.reagents,hint=hint,actions=actions}
-        if m then U.AddRecipeOptions(rows,id,m) end
+        if m then U.AddRecipeOptions(rows,id) end
     end
     if #p.steps==0 and p.complete then rows[#rows+1]={title=F.L('ALREADY_OWNED'),tone='good'} end
     if #p.warnings>0 then rows[#rows+1]={title=F.L('PLAN_NEEDS'),text=F.L('PLAN_CYCLE_WARNING'),tone='missing'} end

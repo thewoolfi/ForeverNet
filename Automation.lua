@@ -18,7 +18,7 @@ function A.Build(profiles,goals,inventory,options)
     for _,goal in ipairs(goals) do roots[goal.item]=true end
     local remaining=A.MAX_WORK
     local compared={}
-    for attempt=1,A.MAX_CHOICES do
+    for _=1,A.MAX_CHOICES do
         local candidate
         for _,item in ipairs(F.Keys(plan.materials)) do
             local material=plan.materials[item]

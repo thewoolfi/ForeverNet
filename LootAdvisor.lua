@@ -20,7 +20,7 @@ local HARD_BLACKLIST = {
     [4471] = true,   -- Flint and Tinder
 }
 
-function L.IsProtected(itemID, quality, classID, subClassID)
+function L.IsProtected(itemID, quality, classID, _subClassID)
     if not itemID or itemID <= 0 then return true end
     if HARD_BLACKLIST[itemID] then return true end
 
@@ -122,7 +122,7 @@ function L.ScanCandidates()
             end
 
             if itemID and itemID > 0 then
-                local name, itemLink, q, _, _, _, _, _, _, icon, sellPrice, classID, subClassID
+                local name, itemLink, q, icon, sellPrice, classID, subClassID, _
                 local query = link or itemID
                 if C_Item and C_Item.GetItemInfo then
                     name, itemLink, q, _, _, _, _, _, _, icon, sellPrice, classID, subClassID = C_Item.GetItemInfo(query)

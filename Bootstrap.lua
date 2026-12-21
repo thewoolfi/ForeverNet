@@ -167,10 +167,10 @@ function F.Command(input)
         elseif cmd == 'graph' then
             local g = F.SkillGraph(F.Profiles()); F.UI.Show(F.L('Skill Graph: узлов ') .. #F.Keys(g.nodes) .. F.L(', связей ') .. #g.edges)
         elseif cmd == 'request' or cmd == 'accept' or cmd == 'done' or cmd == 'cancel' then
-            local success, why
-            if cmd == 'request' then success, why = F.Requests.Create(a, tonumber(b) or 1)
-            elseif cmd == 'accept' then success, why = F.Requests.Accept(a)
-            else success, why = F.Requests.Close(a, cmd == 'done' and 'done' or 'cancelled') end
+            local _, why
+            if cmd == 'request' then _, why = F.Requests.Create(a, tonumber(b) or 1)
+            elseif cmd == 'accept' then _, why = F.Requests.Accept(a)
+            else _, why = F.Requests.Close(a, cmd == 'done' and 'done' or 'cancelled') end
             if why then F.Print(why) end; F.UI.Status()
         else F.UI.Commands() end
     end)
@@ -182,16 +182,16 @@ frame:SetScript('OnEvent', function(self, event, ...)
     if event == 'ADDON_LOADED' then
         local name = ...; if name ~= F.name then return end
         if not F.Init() then return end
-        F.Net.Start(); F.Updates.Start(); F.Minimap.Init(); F.ProfessionActions.Start(); F.ProfessionLinks.Start(); F.Auction.Start(); F.Tracker.Start(); if F.LootAdvisor then F.LootAdvisor.Start() end; if F.Settings and F.Settings.RegisterBlizzardOptions then pcall(F.Settings.RegisterBlizzardOptions) end; self:RegisterEvent('CHAT_MSG_ADDON')
+        F.Net.Start(); F.Updates.Start(); F.Minimap.Init(); F.ProfessionActions.Start(); F.ProfessionLinks.Start(); F.Auction.Start(); F.Tracker.Start(); if F.TradeLinks then F.TradeLinks.Start() end; if F.LootAdvisor then F.LootAdvisor.Start() end; if F.Settings and F.Settings.RegisterBlizzardOptions then pcall(F.Settings.RegisterBlizzardOptions) end; self:RegisterEvent('CHAT_MSG_ADDON')
         if F.UI and F.UI.HookBagContainers then pcall(F.UI.HookBagContainers) end
         -- No per-bag BAG_UPDATE: it fires for every slot change, and badges follow the
         -- client's own container redraws instead.
-        for _,event in ipairs({'BANKFRAME_OPENED','BANKFRAME_CLOSED','PLAYERBANKSLOTS_CHANGED','BANK_TABS_CHANGED','BAG_CONTAINER_UPDATE','LOOT_OPENED','LOOT_CLOSED','UI_ERROR_MESSAGE'}) do self:RegisterEvent(event) end
+        for _,eventName in ipairs({'BANKFRAME_OPENED','BANKFRAME_CLOSED','PLAYERBANKSLOTS_CHANGED','BANK_TABS_CHANGED','BAG_CONTAINER_UPDATE','LOOT_OPENED','LOOT_CLOSED','UI_ERROR_MESSAGE'}) do self:RegisterEvent(eventName) end
         self:RegisterEvent('GROUP_ROSTER_UPDATE'); self:RegisterEvent('PLAYER_GUILD_UPDATE'); self:RegisterEvent('PLAYER_ENTERING_WORLD')
         self:RegisterEvent('PLAYER_LOGIN'); self:RegisterEvent('BAG_UPDATE_DELAYED'); self:RegisterEvent('GET_ITEM_INFO_RECEIVED')
         self:RegisterEvent('ITEM_DATA_LOAD_RESULT')
         self:RegisterEvent('MODIFIER_STATE_CHANGED'); self:RegisterEvent('PLAYER_EQUIPMENT_CHANGED')
-        for _,event in ipairs({'TRADE_SKILL_SHOW','TRADE_SKILL_CLOSE','TRADE_SKILL_LIST_UPDATE','TRADE_SKILL_DATA_SOURCE_CHANGED'}) do self:RegisterEvent(event) end
+        for _,eventName in ipairs({'TRADE_SKILL_SHOW','TRADE_SKILL_CLOSE','TRADE_SKILL_LIST_UPDATE','TRADE_SKILL_DATA_SOURCE_CHANGED'}) do self:RegisterEvent(eventName) end
         self:RegisterEvent('ADDON_ACTION_BLOCKED'); self:RegisterEvent('ADDON_ACTION_FORBIDDEN')
         self:SetScript('OnUpdate', function(_, elapsed) F.Net.Tick(elapsed); F.Updates.Tick(elapsed); F.UI.Tick(elapsed); F.Bank.Tick(elapsed); F.Tracker.Tick(elapsed); F.ProfessionActions.Tick(elapsed); F.Automation.Tick(elapsed) end)
         SLASH_FOREVERNET1, SLASH_FOREVERNET2 = '/fn', '/forevernet'

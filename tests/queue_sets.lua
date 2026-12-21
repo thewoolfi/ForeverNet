@@ -106,6 +106,6 @@ F.db.settings.locale='enUS'; U.Navigate('queue'); bags[1]=3
 if U.queueBoard.menu:IsShown() then U.queueBoard.menu:Hide() end
 U.QueueMenu(); local cleanup=U.queueBoard.menuRows[2].open; cleanup.scripts.OnClick(cleanup)
 assert(#Q.data.goals==0 and Q.undo)
-U.QueueMenu(); local undo=U.queueBoard.menuRows[3].open; undo.scripts.OnClick(undo)
+U.QueueMenu(); local undoRow=U.queueBoard.menuRows[3].open; undoRow.scripts.OnClick(undoRow)
 assert(#Q.data.goals==1 and not Q.undo and F.localProfile.rev==peerRevision)
 Q.data.tracker=true

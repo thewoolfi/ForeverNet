@@ -18,3 +18,4 @@ ignore:
   - CHANGELOG.md
   - TROUBLESHOOTING.md
   - requirements-dev.txt
+  - .luacheckrc

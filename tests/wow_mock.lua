@@ -88,6 +88,7 @@ end
 function widget:RegisterEvent(event) self.events[event] = true end
 for _, method in ipairs({'SetFrameStrata', 'SetBackdrop', 'SetBackdropColor', 'SetBackdropBorderColor',
     'SetMovable', 'EnableMouse', 'RegisterForDrag', 'StartMoving', 'StopMovingOrSizing'}) do widget[method] = function() end end
+function widget:EnableMouse(value) self.mouseEnabled=value end
 local edit = {}
 function edit:SetText(text)
     self.text = text
@@ -134,7 +135,7 @@ local function object(kind)
     })
 end
 function widget:CreateFontString(_,_,template)
-    local f=object('FontString')
+    local f=object('FontString'); f.parent=self
     f.fontSize=template and template:find('Large') and 16 or (template and template:find('Small') and 10 or 12)
     self.regions=self.regions or {}; self.regions[#self.regions+1]=f
     return f
@@ -144,19 +145,23 @@ function button:GetFontString()
     self.buttonText:SetFontObject(self:GetNormalFontObject()); self.buttonText:SetText(self:GetText())
     return self.buttonText
 end
-function widget:CreateTexture()
-    local t=object('Texture'); t.parent=self
+function widget:CreateTexture(_,layer,_,sublevel)
+    local t=object('Texture'); t.parent=self; t.drawLayer=layer; t.drawSublevel=sublevel
     self.regions=self.regions or {}; self.regions[#self.regions+1]=t
     return t
 end
 function widget:CreateLine() return object('Line') end
 function widget:CreateMaskTexture() local m=object('Texture'); m.isMask=true; return m end
+function widget:GetChildren() return unpack(self.childFrames or {}) end
+function widget:GetNumChildren() return #(self.childFrames or {}) end
 function widget:SetID(id) self.id=id end
 function widget:GetID() return self.id end
 function CreateFrame(kind, name, parent, template)
     local f = object(kind)
     f.template=template
     f.parent=parent
+    -- Parents list their child frames, as GetChildren/GetNumChildren report them.
+    if type(parent)=='table' then parent.childFrames=parent.childFrames or {}; table.insert(parent.childFrames,f) end
     -- The client publishes a named frame as a global, which is how code reaches
     -- ContainerFrame1..N and other Blizzard frames.
     if name then f.name=name; _G[name]=f end
@@ -164,14 +169,21 @@ function CreateFrame(kind, name, parent, template)
         f.CompareHeader=object('Frame')
         f.CompareHeader.Label=object('FontString'); f.CompareHeader.Label:SetText('Equipped')
     end
-    if template=='AuctionHouseFrameDisplayModeTabTemplate' then
-        -- Inherited PanelTabButtonTemplate declares parentArray="Tabs".
+    if template=='AuctionHouseFrameDisplayModeTabTemplate' or template=='PanelTabButtonTemplate' then
+        -- PanelTabButtonTemplate (inherited by the auction tab template) declares
+        -- parentArray="Tabs": the tab joins its parent's Tabs list on creation.
         parent.Tabs=parent.Tabs or {}; parent.Tabs[#parent.Tabs+1]=f
+        f:SetSize(10,32)
+        for _,key in ipairs({'Left','Middle','Right','LeftActive','MiddleActive','RightActive','LeftHighlight','MiddleHighlight','RightHighlight'}) do
+            f[key]=f:CreateTexture(); f[key]:SetSize(key:find('Middle') and 1 or 20,32)
+        end
+        -- The template's state fonts (SharedUIPanelTemplates.xml).
+        f.NormalFont,f.HighlightFont,f.DisabledFont=GameFontNormalSmall,GameFontHighlightSmall,GameFontHighlightSmall
     end
     if template == 'PortraitFrameTemplate' then
         function f:SetTitle(text) self.title = text; self.TitleContainer.TitleText:SetText(text) end
         function f:GetTitleText() return self.TitleContainer.TitleText end
-        function f:SetPortraitToAsset(texture) self.portraitAsset = texture end
+        function f:SetPortraitToAsset(asset) self.portraitAsset = asset end
         local levels={NineSlice=500,PortraitContainer=400,TitleContainer=510,CloseButton=510}
         for key,level in pairs(levels) do
             f[key]=object(key=='CloseButton' and 'Button' or 'Frame')
@@ -186,16 +198,26 @@ function CreateFrame(kind, name, parent, template)
         function f:SetFillToInterior(fill,extent) self.fillToInterior=fill; self.Icon:SetSize(extent,extent) end
         function f:SetChecked(value) self.checked=value; self.SelectedTexture:SetShown(value) end
         function f:SetCustomOnMouseUpHandler(callback) self.customMouseUpHandler=callback end
-        f:SetScript('OnMouseUp',function(self,button,inside)
-            if self.customMouseUpHandler then self.customMouseUpHandler(self,button,inside) end
+        f:SetScript('OnMouseUp',function(self,mouseButton,inside)
+            if self.customMouseUpHandler then self.customMouseUpHandler(self,mouseButton,inside) end
         end)
     end
     frames[#frames + 1] = f
     return f
 end
 function CreateFont(name) local f=object('Font'); _G[name]=f; return f end
-for _,name in ipairs({'GameFontNormal','GameFontHighlight','GameFontDisable','GameFontHighlightSmall'}) do
-    _G[name]=object('Font'); _G[name].fontSize=name:find('Small') and 10 or 12
+-- The client's EventRegistry (CallbackRegistryMixin): callbacks per event, called
+-- as func(owner, ...) in registration order.
+EventRegistry={callbacks={}}
+function EventRegistry:RegisterCallback(event,func,owner)
+    self.callbacks[event]=self.callbacks[event] or {}
+    table.insert(self.callbacks[event],{func=func,owner=owner})
+end
+function EventRegistry:TriggerEvent(event,...)
+    for _,entry in ipairs(self.callbacks[event] or {}) do entry.func(entry.owner,...) end
+end
+for _,name in ipairs({'GameFontNormal','GameFontNormalSmall','GameFontNormalLarge','GameFontHighlight','GameFontDisable','GameFontHighlightSmall'}) do
+    _G[name]=object('Font'); _G[name].fontSize=name:find('Small') and 10 or name:find('Large') and 16 or 12
 end
 function font:SetFontObject(base)
     if type(base)=='string' then base=_G[base] end
@@ -248,6 +270,8 @@ end
 C_ChatInfo = {RegisterAddonMessagePrefix = function() return true end, SendAddonMessage = function() end}
 
 function button:SetEnabled(value) self.enabled=value end
+function button:Enable() self.enabled=true end
+function button:Disable() self.enabled=false end
 function button:IsEnabled() return self.enabled~=false end
 function button:RegisterForClicks(...) self.clicks={...} end
 function button:SetHighlightTexture(value) self.highlight=value end

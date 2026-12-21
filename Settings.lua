@@ -561,11 +561,11 @@ local function makeBlizzCheck(parent, x, y, key, localeKey, hintKey)
         check = CreateFrame('CheckButton', nil, parent, 'UICheckButtonTemplate')
     end
     check:SetPoint('TOPLEFT', x, -y)
-    local label = check:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
-    label:SetPoint('LEFT', check, 'RIGHT', 4, 1)
-    check.label = label
-    label:SetText(F.L(localeKey))
-    F.Theme.Text(label, false, 13)
+    local caption = check:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
+    caption:SetPoint('LEFT', check, 'RIGHT', 4, 1)
+    check.label = caption
+    caption:SetText(F.L(localeKey))
+    F.Theme.Text(caption, false, 13)
 
     check:SetChecked(not not F.db.settings[key])
     check:SetScript('OnClick', function(self)
@@ -698,7 +698,7 @@ function S.InitBlizzardPanels()
             box:SetBackdropBorderColor(0.0, 0.85, 1.0, 1.0)
             self:HighlightText()
         end)
-        eb:SetScript('OnEditFocusLost', function(self)
+        eb:SetScript('OnEditFocusLost', function()
             box:SetBackdropBorderColor(0.18, 0.30, 0.45, 0.8)
             applyText()
         end)
@@ -719,23 +719,23 @@ function S.InitBlizzardPanels()
     end
 
     local function makeLinkCard(parent, prefix, x, y, width)
-        local card = CreateFrame('Frame', nil, parent, 'BackdropTemplate')
-        card:SetPoint('TOPLEFT', x, -y); card:SetSize(width, 136)
-        F.Theme.Skin(card, true)
+        local linkCard = CreateFrame('Frame', nil, parent, 'BackdropTemplate')
+        linkCard:SetPoint('TOPLEFT', x, -y); linkCard:SetSize(width, 136)
+        F.Theme.Skin(linkCard, true)
 
-        local title = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
+        local title = linkCard:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
         title:SetPoint('TOPLEFT', 16, -10)
         F.Theme.Text(title, true, 13); F.Theme.Color(title, 'heading')
         title:SetText('Полезные ссылки:')
 
-        makeLinkBox(card, prefix .. 'GhLink', 16, 28, width - 32, F.L('PROJECT_GITHUB'), S.githubURL)
-        makeLinkBox(card, prefix .. 'BstLink', 16, 70, width - 32, F.L('SUPPORT_BOOSTY'), S.supportURL)
+        makeLinkBox(linkCard, prefix .. 'GhLink', 16, 28, width - 32, F.L('PROJECT_GITHUB'), S.githubURL)
+        makeLinkBox(linkCard, prefix .. 'BstLink', 16, 70, width - 32, F.L('SUPPORT_BOOSTY'), S.supportURL)
 
-        local hint = card:CreateFontString(nil, 'OVERLAY', 'GameFontDisableSmall')
+        local hint = linkCard:CreateFontString(nil, 'OVERLAY', 'GameFontDisableSmall')
         hint:SetPoint('TOPLEFT', 16, -114)
         F.Theme.Text(hint, false, 10); F.Theme.Color(hint, 'muted')
         hint:SetText(F.L('COPY_LINK_HINT'))
-        return card
+        return linkCard
     end
 
     makeLinkCard(bOver, 'ForeverNetMain', 10, 386, 580)

@@ -176,7 +176,7 @@ function C.ItemQuality(id)
     end
     local get=C_Item and C_Item.GetItemInfo or GetItemInfo
     if get then
-        local ok,name,link,quality=pcall(get,numeric)
+        local ok,_,_,quality=pcall(get,numeric)
         if ok and type(quality)=='number' then return quality end
     end
     return nil

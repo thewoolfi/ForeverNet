@@ -96,7 +96,6 @@ function U.Ensure()
     U.item:SetHeight(36)
     U.qtyLabel=label(frame,'GameFontNormalSmall',280,-461,68,'')
     U.qty=CreateFrame('EditBox',nil,frame,'InputBoxTemplate')
-    local foSmall = _G['GameFontHighlightSmall'] or GameFontHighlightSmall
     if foSmall and type(foSmall) ~= 'string' then pcall(U.qty.SetFontObject, U.qty, foSmall) end
     if U.qty.SetFont then pcall(U.qty.SetFont, U.qty, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 12, "") end
     F.Theme.Font(U.qty,12)
@@ -582,7 +581,8 @@ function U.RefreshRows()
         for _, owner in ipairs(F.Keys(profiles)) do
             local p=profiles[owner]
             if owner~=F.me then add({key=owner,kind='player',owner=owner,title=who(owner),
-                subtitle=string.format(F.L('RECIPE_COUNT'),#F.Keys(p.recipes))..(F.ProfileStale(p) and '\n'..F.L('PROFILE_CACHED') or '')}) end
+                subtitle=string.format(F.L('RECIPE_COUNT'),#F.Keys(p.recipes))..(F.ProfileStale(p) and '\n'..F.L('PROFILE_CACHED') or '')..
+                    (p.linked and '\n'..F.L('PROFILE_FROM_LINK') or '')}) end
         end
     elseif U.page=='requests' then
         for _, id in ipairs(F.Keys(F.db.requests)) do
@@ -605,7 +605,7 @@ function U.RefreshRows()
         if favoriteA~=favoriteB then return favoriteA end
         return C.Fold(a.title)<C.Fold(b.title)
     end) end
-    for i,entry in ipairs(entries) do
+    for _,entry in ipairs(entries) do
         if U.selectionKey==entry.key then
             U.selectedEntry=entry
             if entry.kind=='recipe' then U.SetTarget(entry.item,U.Quantity() or 1,entry.owner,entry.recipeID) end
@@ -895,12 +895,12 @@ function U.RenderPlayer(entry,profile)
                         card:ClearAllPoints(); card:SetPoint('TOPLEFT',col*222,-y)
                         card.icon:SetTexture(C.Icon(r.item)); card.title:SetHeight(0); card.title:SetText(C.Safe(r.title))
                         U.MaterialBadge(card.icon,r.item)
-                        local titleHeight=card.title:GetStringHeight()
-                        card.detail:ClearAllPoints(); card.detail:SetPoint('TOPLEFT',48,-(titleHeight+12)); card.detail:SetHeight(0)
+                        local cardTitleHeight=card.title:GetStringHeight()
+                        card.detail:ClearAllPoints(); card.detail:SetPoint('TOPLEFT',48,-(cardTitleHeight+12)); card.detail:SetHeight(0)
                         card.detail:SetText(C.Safe(r.recipe.blueprint and 'Blueprint  /  x'..r.recipe.quantity or F.L('RECIPE')..'  /  x'..r.recipe.quantity))
                         F.Theme.Color(card.detail,r.recipe.blueprint and 'blueprint' or 'muted')
                         card:SetBackdropBorderColor(card.blueprint and .68 or .52,card.blueprint and .4 or .38,card.blueprint and .9 or .18,1)
-                        rowHeight=math.max(rowHeight,58,titleHeight+card.detail:GetStringHeight()+22)
+                        rowHeight=math.max(rowHeight,58,cardTitleHeight+card.detail:GetStringHeight()+22)
                         row[#row+1]=card
                     end
                 end
@@ -945,6 +945,19 @@ function U.PreviewCrafter(owner,recipeID,openRecipe)
     local plan=F.Planner.Build(profiles,recipe.output,quantity,inventory,nil,{owner=owner,recipeID=recipeID,localOwner=F.me})
     plan.owner,plan.recipeID=owner,recipeID
     U.Plan(plan); return true
+end
+-- A profession link the game could not open (Forever layers, see TradeLinks): the
+-- player's network card with that profession expanded and the others folded.
+function U.ShowLinkedProfession(owner,skill)
+    local profile=F.Profiles()[owner]
+    if F.IsSelf(owner) or not profile then return false end
+    local collapsed={}
+    for id in pairs(profile.professions) do collapsed[id]=id~=skill end
+    for _,recipe in pairs(profile.recipes) do collapsed[recipe.profession]=recipe.profession~=skill end
+    U.profileCollapsed=U.profileCollapsed or {}
+    U.profileCollapsed[owner]=collapsed
+    U.Navigate('network'); U.selectionKey=owner; U.Status()
+    return true
 end
 function U.OpenFinderProfile(owner)
     if F.IsSelf(owner) or not F.Profiles()[owner] then F.Print(F.L('FINDER_CHANGED')); U.DataChanged(); return false end
@@ -1051,7 +1064,7 @@ function U.AddCostOptions(rows,item,comparison,apply)
     end
     if comparison.truncated then rows[#rows+1]={title=F.L('SOURCE_COMPARE'),text=F.L('SOURCE_LIMIT')} end
 end
-function U.AddRecipeOptions(rows,item,material)
+function U.AddRecipeOptions(rows,item)
     if U.expandedSource~=item then return end
     if U.recipeOptionsRendered[item] then return end
     U.recipeOptionsRendered[item]=true
@@ -1308,8 +1321,9 @@ function U.RenderMarket()
     local days=U.historyDays or 30
     local rows={{key='market/'..entry.item,item=entry.item,title=entry.title,text=U.ShortPrice(entry.item,quantity),hint=U.PriceText(entry.item,quantity),
         actions={{text=F.L('MARKET_SCAN'),enabled=F.Auction.open==true,run=function()
-            if F.Auction.panel and AuctionHouseFrame then AuctionHouseFrame:SetDisplayMode(AuctionHouseFrameDisplayMode.ForeverNet) end
-            local ok,why=F.Auction.Scan({entry.item}); if why then F.Print(why) end
+            -- Our own overlay panel only: the native auction window is never driven.
+            F.Auction.SetPanelShown(true)
+            local _,why=F.Auction.Scan({entry.item}); if why then F.Print(why) end
         end},{text=F.L('TRACK_SEARCH'),run=function() local _,why=F.Auction.Search(entry.item); if why then F.Print(why) end end}}},
         {section=true,title=F.L('MARKET_HISTORY')..' ('..days..'d)',hint=F.L('MARKET_HISTORY_HELP'),
             actions={{text='30d / 90d',run=function() U.historyDays=days==30 and 90 or 30; U.RenderMarket() end}}}}
@@ -1511,10 +1525,9 @@ function U.ShowSourceRows(entries,offset)
         if row.detail:IsShown() then top=top+row.detail:GetStringHeight()+6 end
         if original.visual and original.reagents then top=U.DrawIngredients(row,original.reagents,top+2)
         else for _,ingredient in ipairs(row.ingredients or {}) do ingredient:Hide() end end
-        local inlineData=false
         if not original.visual and passive and row.title:IsShown() and row.detail:IsShown() and not row.detail:GetText():find('\n',1,true) then
             local titleWidth=row.title:GetUnboundedStringWidth()
-            inlineData=titleWidth+12+row.detail:GetUnboundedStringWidth()<=424-x
+            local inlineData=titleWidth+12+row.detail:GetUnboundedStringWidth()<=424-x
             if inlineData then
                 row.title:SetWidth(titleWidth+1)
                 row.detail:ClearAllPoints(); row.detail:SetPoint('TOPLEFT',x+titleWidth+12,-10)

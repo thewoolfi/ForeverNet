@@ -16,7 +16,7 @@ function T.IsBootstrap() return T.IsNeon() end
 local function applyFont(region,record)
     local native=record.file:lower()
     local standard=native:find('frizqt',1,true) or native:find('morpheus',1,true) or native:find('skurri',1,true) or native:find('arialn',1,true)
-    local path=T.fontFiles[record.locale or T.Locale()] or T.fontFiles[GetLocale()] or (standard and not T.IsClassic() and T.defaultFont) or record.file
+    local path=T.fontFiles[record.locale or T.Locale()] or T.fontFiles[GetLocale()] or (standard and not T.IsClassic() and not record.native and T.defaultFont) or record.file
     local current,height,flags=region:GetFont()
     if current~=path or height~=record.size or flags~=record.flags then
         if region:SetFont(path,record.size,record.flags)==false then region:SetFont(record.file,record.size,record.flags) end
@@ -34,6 +34,36 @@ function T.Font(region,minSize,locale,flags)
     record.locale=locale
     if flags~=nil then record.flags=flags end
     applyFont(region,record)
+end
+-- Native Blizzard look (the auction house): keep the client's own face, size and
+-- flags in every style; switch the face only when the addon's language needs CJK
+-- glyphs the client font may lack. Works for FontStrings and Font objects.
+function T.NativeFont(region)
+    if not region then return end
+    local record=T.fonts[region]
+    if not record then
+        local file,height,flags=region:GetFont()
+        if not file then return end
+        record={file=file,size=height or 12,flags=flags or ''}; T.fonts[region]=record
+    end
+    record.native=true
+    applyFont(region,record)
+end
+-- Private copies of a button's state fonts for the native look: the copies inherit
+-- the client's fonts and colours, and only they get a CJK face when needed, so the
+-- button keeps it through hover/disable without touching GameFont* themselves.
+function T.NativeButtonFonts(button)
+    if button.nativeFonts then return end
+    button.nativeFonts={}
+    for _,state in ipairs({'Normal','Highlight','Disabled'}) do
+        local base=button['Get'..state..'FontObject'](button)
+        if base then
+            T.fontCounter=(T.fontCounter or 0)+1
+            local font=CreateFont('ForeverNetFont'..T.fontCounter)
+            font:SetFontObject(base); T.NativeFont(font)
+            button['Set'..state..'FontObject'](button,font); button.nativeFonts[state]=font
+        end
+    end
 end
 function T.RefreshFonts()
     local locale=T.Locale()

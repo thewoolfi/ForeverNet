@@ -53,7 +53,7 @@ function P.Refresh()
     local visible=P.page:IsVisible()
     P.panel:SetShown(visible)
     if not visible then return end
-    local id,name=P.RecipeID()
+    local id=P.RecipeID()
     if P.selectedID~=id then
         P.selectedID=id; P.resetting=true; P.qty:SetText('1'); P.resetting=false
     end
